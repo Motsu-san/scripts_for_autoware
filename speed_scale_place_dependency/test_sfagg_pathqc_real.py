@@ -182,8 +182,19 @@ def test_injection(ss, runs: dict, agg: sfsec.AggregationParams) -> None:
           f"最小 {min(oi['lat_range_m'] for _, oi, _ in rows):.3f}")
     check("経路ゲートが全区間で 2 本とも落とす",
           all(set(g.failed) == {"wz_abs_max", "lat_range_m"} for _, _, g in rows))
+    plain = [sfpq.path_gates(o, agg) for o, _, _ in rows]
     check("素の走行では 1 区間も落ちない (偽陽性が無い)",
-          all(sfpq.path_gates(o, agg).passed for o, _, _ in rows))
+          all(g.passed for g in plain))
+    off = [g for g in plain if "lat_off_med_m" in g.failed]
+    if off:
+        # **Phase A とは無関係の既知の食い違い。** B8b (`max_lat_offset_m`) は
+        # 実装 #4〜#6 で入ったゲートで、このルートの区間ポリラインは実走行車線から
+        # 3.5〜7 m ずれている (並行車線の扱い)。この節の「2 本とも」「素通り」は
+        # ゲートが wz / lat_range の 2 本だけだった頃の文言。
+        # 決着は「並行車線の扱い」のトラックで、本節の注入テスト自体は有効。
+        note(f"↑ {[g.section_id for g in off]} が lat_off_med_m (B8b) で落ちている。"
+             "このルートの区間ポリラインが実走行車線から 3.5〜7 m ずれていること由来で、"
+             "**注入とは無関係**。素の走行でも落ちる")
 
     print(f"\n  {'区間':>8} {'wz素':>8} {'wz注入':>8} {'lat素':>8} {'lat注入':>8} "
           f"{'x̂素':>10} {'x̂注入':>10}")
@@ -216,9 +227,17 @@ def test_downstream(ss, runs: dict, agg: sfsec.AggregationParams,
     ok = [o for o in passes if o.found]
     check("全 9 区間で通過が取れる", len(ok) == len(ss), f"{len(ok)} / {len(ss)}")
     gates = [sfpq.path_gates(o, agg) for o in ok]
+    # 本題は「**平行にずれたまま走ると区間内 QC では捕まらない**」こと。
+    # wz / lat_range は素通りする (それが下の走行間比較が要る理由)。B8b は別で、
+    # 上と同じ既知のずれで落ちるので、ここでは 2 本に限って見る。
+    intra = [set(g.failed) - {"lat_off_med_m"} for g in gates]
     check("区間内 QC (wz / lat_range) は全区間素通りする",
-          all(g.passed for g in gates),
-          f"不合格 {sum(not g.passed for g in gates)} / {len(gates)}")
+          all(not f for f in intra),
+          f"不合格 {sum(bool(f) for f in intra)} / {len(gates)}")
+    n_off = sum("lat_off_med_m" in g.failed for g in gates)
+    note(f"B8b (lat_off_med_m) は {n_off} / {len(gates)} 区間で落ちるが、"
+         "素の走行でも同じ区間が落ちる (上の注記)。ここで見たいのは wz / lat_range "
+         "が平行移動を捕まえられないこと")
 
     profiles = v["profiles"] + sfpq.profiles_from_run(ss, passes, f"{rid}+lane_change",
                                                       params)

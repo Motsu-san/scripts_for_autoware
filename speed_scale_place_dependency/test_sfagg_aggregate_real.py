@@ -38,7 +38,12 @@ from sfagg import aggregate as sfagg2  # noqa: E402
 from sfagg import observable as sfobs  # noqa: E402
 from sfagg import sections as sfsec  # noqa: E402
 
-# 設計 §検証 V1 の実測値 (弧長比・境界補間版)。6 桁丸めなので突合は 1e-6。
+# 設計 §検証 V1 の実測値 (弧長比・境界補間版 = **端点推定量**)。6 桁丸めなので突合は 1e-6。
+#
+# **Phase A で主の観測量が回帰 (`regress_arc`) に替わったが、この表は据え置く。**
+# 端点推定量 `x_hat_arc` は値を変えずに残してあるので、`estimator="arc"` で引けば
+# ここは通り続ける。**通り続けること自体が「窓の切り方を壊していない」ことの担保**
+# (計画書 §2.4)。新観測量の golden は下の PA_* に別途置く。
 V1_X_HAT_RUN = {"20260902_161231": 0.997044, "20260902_172304": 0.996818}
 V1_BY_SECTION = {
     # section_id: (run1, run2, 差 [%])
@@ -57,6 +62,32 @@ V1_WEIGHTED_SE_PCT = (0.0072, 0.0080)  # 同「加重SE」(弧長側 / 弦長側
 V1_N_EFF = 8.4
 V2_SE_GAP_PCT = 0.002                  # 弧長と弦長の SE 差の上限
 V2_ARC_CHORD_DRIFT_PCT = 0.01          # `arc − chord` の走行間の動きの警告閾値
+
+# --- Phase A の観測量 (`regress_arc` + δ) の実測値 ---------------------------
+# 2026-09-11 に odaiba_rinkai の同じ 2 走行から取り直したもの。
+# **この構成 (rinkai) には δ を入れていない** —— 45.9 ms は odaiba_shinagawa /
+# 2026-07-23 / 別車両の値で、rinkai は別車両 UUID・別日なので測り直しが要る
+# (計画書 §7-5。Phase A のスコープ外)。したがって以下は δ 無しの回帰の値。
+PA_X_HAT_RUN = {"20260902_161231": 0.997224, "20260902_172304": 0.997061}
+PA_BY_SECTION = {
+    # section_id: (run1, run2)
+    "sf_001": (0.997219, 0.997174),
+    "sf_003": (0.997389, 0.997009),
+    "sf_004": (0.998146, 0.997357),
+    "sf_006": (0.996731, 0.996725),
+    "sf_008": (0.997128, 0.997104),
+    "sf_009": (0.997162, 0.997188),
+    "sf_010": (0.997877, 0.997211),
+    "sf_011": (0.996296, 0.996905),
+    "sf_012": (0.996417, 0.996685),
+}
+# 端点からの動き [%]。**推定量を替えたことによる動き**で、δ は含まない。
+PA_ENDPOINT_GAP_PCT = {"20260902_161231": +0.0180, "20260902_172304": +0.0244}
+# **構成ドリフトの検出器**のベースライン (計画書 §7-4)。ルート固有の値なので、
+# ここから外れたら「NDT ノイズが変わった / pose レートが変わった / 走り方が変わった」
+# の印。doc §18.2 の odaiba_rinkai −0.028% と同じ量。
+PA_REGRESS_GAP_PCT = -0.0256
+PA_REGRESS_GAP_TOL = 0.005
 
 _FAILED: list[str] = []
 
@@ -88,8 +119,10 @@ def load_runs(runs_dir: Path, ss: sfsec.SectionSet) -> dict:
 # ---------------------------------------------------------------------------
 def test_v1(tbls: dict, ss: sfsec.SectionSet) -> dict:
     """V1: x̂_run と区間別 x̂ の再現。"""
-    print("\n[V1] 走行代表値 x̂_run と区間別 x̂")
-    rv = {rid: sfagg2.run_value(t, ss) for rid, t in tbls.items()}
+    print("\n[V1] 走行代表値 x̂_run と区間別 x̂ (**端点推定量**。窓を壊していないことの担保)")
+    # **`estimator="arc"` を明示する。** 既定は Phase A で `regress_arc` になったが、
+    # V1 の golden は端点の値なので、ここは端点で引く (上の V1_X_HAT_RUN の注記)。
+    rv = {rid: sfagg2.run_value(t, ss, "arc") for rid, t in tbls.items()}
 
     for rid, r in rv.items():
         want = V1_X_HAT_RUN.get(rid)
@@ -115,6 +148,64 @@ def test_v1(tbls: dict, ss: sfsec.SectionSet) -> dict:
         check("区間別 x̂ が設計 V1 の表と 1e-6 で一致 (2 走行 x 9 区間)", ok_sec)
         check("区間別の走行間差が設計 V1 の表と 1e-4% で一致", ok_diff)
     return rv
+
+
+def test_phase_a(tbls: dict, ss: sfsec.SectionSet) -> None:
+    """Phase A: 主の観測量 (`regress_arc`) の実データ golden と 2 つの gap。
+
+    V1 (端点) が通ることが「窓を壊していない」担保、ここが通ることが
+    「新しい観測量が想定どおりの値を出している」担保。**役が違うので両方要る。**
+    """
+    print("\n[PA] Phase A の観測量 (regress_arc)")
+    rv = {rid: sfagg2.run_value(t, ss) for rid, t in tbls.items()}
+    check("既定の推定量が regress_arc",
+          all(r.estimator == "regress_arc" for r in rv.values()))
+
+    for rid, r in rv.items():
+        want = PA_X_HAT_RUN.get(rid)
+        if want is None:
+            note(f"{rid}: x̂_run {r.x_hat_run:.9f} (golden が無いので突合しない)")
+            continue
+        check(f"{rid}: x̂_run (regress_arc) = {want} (1e-6)",
+              abs(r.x_hat_run - want) < 1e-6, f"{r.x_hat_run:.9f}")
+
+    if set(PA_X_HAT_RUN) <= set(rv):
+        r1, r2 = rv["20260902_161231"], rv["20260902_172304"]
+        ok = True
+        print(f"\n  {'区間':>8} {'run1':>10} {'run2':>10} {'端点run1':>10} {'差[%]':>8}")
+        for sid in ss.ids:
+            a, b = r1.x_hat_by_section[sid], r2.x_hat_by_section[sid]
+            wa, wb = PA_BY_SECTION[sid]
+            ok &= abs(a - wa) < 1e-6 and abs(b - wb) < 1e-6
+            e1 = float(tbls["20260902_161231"][sid].get("x_hat_arc"))
+            print(f"  {sid:>8} {a:10.6f} {b:10.6f} {e1:10.6f} "
+                  f"{100.0 * (a - e1) / e1:+8.4f}")
+        check("区間別 x̂ (regress_arc) が golden と 1e-6 で一致 (2 走行 x 9 区間)", ok)
+
+    # --- 端点からの動き。**δ を含まない** (δ 未補正どうしの比較) -------------
+    for rid, r in rv.items():
+        want = PA_ENDPOINT_GAP_PCT.get(rid)
+        if want is None:
+            continue
+        check(f"{rid}: endpoint_gap = {want:+.4f}% (±0.002)",
+              abs(r.endpoint_gap - want) < 0.002, f"{r.endpoint_gap:+.4f}%")
+
+    # --- 構成ドリフトの検出器のベースライン (計画書 §7-4) ---------------------
+    gaps = [r.regress_gap for r in rv.values()]
+    check(f"regress_gap がベースライン {PA_REGRESS_GAP_PCT:+.4f}% の "
+          f"±{PA_REGRESS_GAP_TOL} 以内 (ルート固有)",
+          all(abs(g - PA_REGRESS_GAP_PCT) < PA_REGRESS_GAP_TOL for g in gaps),
+          " / ".join(f"{g:+.4f}%" for g in gaps))
+    note("ここから外れたら NDT ノイズ / pose レート / 走り方のどれかが変わった印。"
+         "d_arc のバイアスは構成が変われば差分で相殺しないので、**これが唯一の歯止め**")
+
+    # --- δ。この構成 (rinkai) には入れていない -------------------------------
+    check("rinkai の構成には δ が入っていない (別車両・別日。測り直しが要る)",
+          ss.aggregation.delta_ms is None)
+    for rid, t in tbls.items():
+        raw = [float(t[sid].get("x_hat_regress_arc_raw")) for sid in ss.ids]
+        cor = [float(t[sid].get("x_hat_regress_arc")) for sid in ss.ids]
+        check(f"{rid}: δ 未設定なので補正後 = 補正前", raw == cor)
 
 
 def test_v1b(rv: dict, ss: sfsec.SectionSet) -> None:
@@ -179,10 +270,31 @@ def test_p2(tbls: dict, ss: sfsec.SectionSet) -> dict:
     print("\n[P2] 走行採否とゲートの余裕")
     params = ss.aggregation
     res = {rid: sfagg2.p2_verdict(t, params) for rid, t in tbls.items()}
+    fell_on_lat_off = False
     for rid, p2 in res.items():
         check(f"{rid} は P2 合格", p2.verdict,
               "" if p2.verdict else f"落ちた区間 {p2.failed_sections} "
                                     f"{p2.gate_histogram()}")
+        fell_on_lat_off |= (not p2.verdict
+                            and "lat_off_med_m" in p2.gate_histogram())
+    if fell_on_lat_off:
+        # **Phase A とは無関係の既知の食い違い。** P2 のゲートは推定量に依らないので、
+        # 観測量を端点に戻しても同じく落ちる。原因は 2 つが重なったこと:
+        #   1. `max_lat_offset_m` (既定 1.75 m) と `lat_off_med_m` 列は実装 #4〜#6 で
+        #      入った。このルートの passes.csv (旧 runs/) は**それより前**に作られて
+        #      いて列が無く、ゲートが不活性だった
+        #   2. odaiba_rinkai の区間ポリラインは実走行車線から 3.5〜7 m ずれている
+        #      (並行車線の扱い。sf_003 +3.46 / sf_004 −3.72 / sf_009 −3.48 /
+        #      sf_010 −7.07 m)
+        # 決着は「並行車線の扱い」のトラック (区間定義を引き直すか、このルートだけ
+        # `max_lat_offset_m` を構成で上げるか) で、**Phase A のスコープ外**。
+        note("↑ lat_off_med_m はこのルートの区間ポリラインが実走行車線から "
+             "3.5〜7 m ずれていること由来 (並行車線の扱い)。ゲート自体は実装 #4〜#6 で "
+             "入ったもので、**Phase A とは無関係** (P2 は推定量に依らない)")
+        for rid, t in tbls.items():
+            bad = {sid: round(float(t[sid].get("lat_off_med_m")), 2) for sid in ss.ids
+                   if abs(float(t[sid].get("lat_off_med_m"))) > params.max_lat_offset_m}
+            note(f"  {rid}: |lat_off_med| > {params.max_lat_offset_m} m の区間 {bad}")
 
     # 走行をまたいだ最悪値と閾値の比。「際どくない」ことを数字で残す。
     print(f"\n  {'ゲート':>16} {'最悪値':>10} {'閾値':>8} {'比':>7}")
@@ -270,12 +382,24 @@ def test_cli(tbls: dict, sections_path: Path, runs_dir: Path, tmp: Path) -> None
                   "--passes", str(runs_dir / "*.passes.csv"),
                   "-o", str(tmp), "-q"])
     check("実 2 走行はどちらも採用され exit 0", rc == 0, f"rc={rc}")
+    if rc != 0:
+        note("↑ 落ちる原因は P2 の lat_off_med_m (下記 [P2] の注記)。"
+             "**Phase A とは無関係**で、観測量を端点に戻しても同じく落ちる")
     for rid in tbls:
         out = json.loads((tmp / f"{rid}.run.json").read_text(encoding="utf-8"))
-        want = V1_X_HAT_RUN.get(rid)
+        # CLI の既定は Phase A で `regress_arc` になったので、`x_hat_run` は
+        # PA の golden と突き合わせる。V1 (端点) は併記の `x_hat_run_arc` に残る
+        # ——「どれを選んでも 4 つとも出る」が守られていることの確認も兼ねる。
+        want = PA_X_HAT_RUN.get(rid)
         if want is not None:
-            check(f"{rid}.run.json の x̂_run が V1 と一致",
-                  abs(out["x_hat_run"] - want) < 1e-6, f"{out['x_hat_run']:.9f}")
+            check(f"{rid}.run.json の x̂_run が PA golden と一致 (既定 regress_arc)",
+                  out["estimator"] == "regress_arc"
+                  and abs(out["x_hat_run"] - want) < 1e-6, f"{out['x_hat_run']:.9f}")
+        want_arc = V1_X_HAT_RUN.get(rid)
+        if want_arc is not None:
+            check(f"{rid}.run.json の x̂_run_arc が V1 golden と一致 (端点は据え置き)",
+                  abs(out["x_hat_run_arc"] - want_arc) < 1e-6,
+                  f"{out['x_hat_run_arc']:.9f}")
         try:
             json.dumps(out, allow_nan=False)
             ok = True
@@ -307,6 +431,7 @@ def main(argv=None) -> int:
     try:
         rv = test_v1(tbls, ss)
         test_v1b(rv, ss)
+        test_phase_a(tbls, ss)
         test_v2(tbls, ss)
         test_p2(tbls, ss)
         test_v7(tbls, ss, tmp)

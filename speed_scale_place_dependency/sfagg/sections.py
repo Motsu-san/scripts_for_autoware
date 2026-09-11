@@ -131,6 +131,13 @@ class AggregationParams:
     max_vel_gap_s: float = DEFAULT_MAX_VEL_GAP_S
     max_imu_gap_s: float = DEFAULT_MAX_IMU_GAP_S
 
+    # δ [ms]: pose に対する `velocity_status` の stamp オフセット (Phase A)。
+    # **観測量に当たるので WINDOW_KEYS に入れてある** = fatal。構成 (車両 + センサ) ごとの
+    # 定数で、走行ごとには決まらない。**既定値は置かない** — 測ってから sections.yaml に
+    # 書くこと (`sf_delta_identity.py lag`)。None なら補正しない (恒等写像)。
+    # 背景と適用範囲は `sfagg.observable` の「δ 補正」節。
+    delta_ms: Optional[float] = None
+
     @property
     def max_dheading_rad(self) -> float:
         return math.radians(self.max_dheading_deg)
@@ -178,9 +185,12 @@ _EXTRA_KEY_DEFAULTS: dict = {
     "max_pose_gap_s": DEFAULT_MAX_POSE_GAP_S,
     "max_vel_gap_s": DEFAULT_MAX_VEL_GAP_S,
     "max_imu_gap_s": DEFAULT_MAX_IMU_GAP_S,
+    # δ は未設定 (None) なら書かない。設定した構成の yaml にだけ現れる。
+    "delta_ms": None,
 }
 
-# `AggregationParams` の 15 キーを 2 群に分ける。**意味が違う**ので、Stage 1 の記録と
+# `AggregationParams` の 17 キーのうち 16 を 2 群に分ける (`max_lat_offset_m` だけ
+# どちらにも入れていない)。**意味が違う**ので、Stage 1 の記録と
 # 食い違ったときの重さも違う (実装 #7 の `sfagg.config` がこの分割で fatal / warn を決める)。
 #
 #   WINDOW_KEYS  観測量そのものの定義。Stage 1 が passes.csv を作るときに使う。
@@ -192,7 +202,9 @@ _EXTRA_KEY_DEFAULTS: dict = {
 # `AggregationParams` の隣に移した (`aggregate` 側は別名で残してある)。
 WINDOW_KEYS: tuple[str, ...] = (
     "observable", "boundary", "lateral_gate_m", "max_dheading_deg",
-    "boundary_eps_m", "clamp_trim_m", "max_gap_samples", "weights")
+    "boundary_eps_m", "clamp_trim_m", "max_gap_samples", "weights",
+    # Phase A: δ は x̂ の値そのものを動かすので窓側 (食い違ったら再抽出)。
+    "delta_ms")
 GATE_KEYS: tuple[str, ...] = (
     "min_coverage", "min_speed", "max_wz", "max_lat_range_m",
     "max_pose_gap_s", "max_vel_gap_s", "max_imu_gap_s")

@@ -30,7 +30,7 @@ trace は**窓の中だけ**を持つ（`observable.trace_rows` の docstring）
 
     profile   区間を幅 W の連続ビンに割って**局所 x̂ のプロファイル**を出す。
               任意の窓の x̂ はビン値の長さ加重平均なので、窓依存の機構そのもの。
-    trim      両端 / 上流端のみ / 下流端のみ を c [m] 詰める掃引。
+    trim      両端 / 上流端のみ / 下流端のみ を c [m] 詰める掃引（**詰め掃引**）。
     slide     長さ W の窓を stride ずつ滑らせる（長さ効果と位置効果の分離）。
     pair      2 つの窓（--pair-a / --pair-b）を直接比較する。§15.3 の 0.120% の追試用。
 
@@ -919,8 +919,10 @@ def mode_estimator(rs: RunSet, widths: Sequence[float], stride: float,
 # **両方同時に当てた σ_run は誰も計算していなかった**（`--mode estimator` は
 # `--delta-ms` を受け取らない唯一のモードだった）。ここを埋める。
 #
-# 窓 1 つで比べてはいけないので、**群まるごとの窓を同じ量だけ平行移動**して掃引する。
-# 詰め（trim）掃引だと窓が入れ子になって相関するので、位置を振るほうを既定にした。
+# 窓 1 つで比べてはいけないので、**群まるごとの窓を同じ量だけ平行移動**して掃引する
+# （doc の用語では **窓位置掃引**。窓の長さを変える「窓長掃引」= `--mode width`、
+#  両端を詰める「詰め掃引」= `--mode trim` とは別物）。
+# 詰め掃引だと窓が入れ子になって相関するので、位置を振るほうを既定にした。
 def mode_groupest(rs: RunSet, estimators: Sequence[str], deltas: Sequence[Optional[float]],
                   group_trim: float, stride: float, margin: float,
                   nbase: Optional[int], target: float, est_kw: dict,
@@ -939,11 +941,20 @@ def mode_groupest(rs: RunSet, estimators: Sequence[str], deltas: Sequence[Option
     if min_n <= 2:
         print("    ※ min_n=2 なので σ_run は df=1（= |x̂₁-x̂₂|/√2）。"
               "単独の値としては読めないが、**同一窓での推定量の対比**には使える")
+    # doc（ロードマップ §1.2）の用語。**「崖」と呼んでいたものを 2 つに書き分けた**:
+    #   許容上限 c(N) = 目標/√(1/N + 1/N_base)  … その N で目標を満たせる σ_run の上限。
+    #                                              越えても **走行を足せば届く**
+    #   到達限界 c(∞) = 目標·√N_base            … N をいくら積んでも届かない境界
+    #                                              (runs_needed が None を返す)
+    c_n = target * 100 / math.sqrt(1.0 / len(rs.run_ids) + 1.0 / (nbase or 10 ** 9))
+    c_inf = target * 100 * math.sqrt(nbase) if nbase else float("inf")
     print(f"    判定: N_base={nbase} / 目標 {target * 100:.3f}% / "
-          f"崖 σ_run={target * 100 / math.sqrt(1.0 / len(rs.run_ids) + 1.0 / (nbase or 10**9)):.4f}% "
-          f"(N={len(rs.run_ids)} で届く上限)")
+          f"許容上限 c(N={len(rs.run_ids)})={c_n:.4f}% "
+          f"(走行を足せば越えられる) / 到達限界 c(inf)={c_inf:.4f}% "
+          f"(走行では越えられない)")
     print()
-    hdr = (f"{'推定量':>12} {'δ[ms]':>7} {'窓数':>4} | {'σ_run%':>18} | "
+    # 「位置数」= 評価した窓位置の数（窓の本数ではない。窓位置掃引の n）。
+    hdr = (f"{'推定量':>12} {'δ[ms]':>7} {'位置数':>4} | {'σ_run%':>18} | "
            f"{'runs_needed':>22} | {'x̄':>10} {'窓くじ%':>8}")
     print(hdr)
     print("-" * (len(hdr) + 6))
@@ -976,7 +987,7 @@ def mode_groupest(rs: RunSet, estimators: Sequence[str], deltas: Sequence[Option
                   f"{xa.mean():10.6f} {xa.std(ddof=1) / xa.mean() * 100:8.4f}")
     print()
     print("  読み: 「med σ→」は σ_run の中央値から出した runs_needed、「有限 k/n」は")
-    print("        窓ごとに出した runs_needed のうち有限だった数（§3.1 の崖の効き）。")
+    print("        窓位置ごとに出した runs_needed のうち有限だった数（到達限界 c(inf) の効き）。")
     print("        窓くじ% は x̄ の窓位置ばらつき = 絶対 SF の不確かさ（N では下がらない）。")
 
 

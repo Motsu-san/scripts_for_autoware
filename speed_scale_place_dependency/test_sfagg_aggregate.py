@@ -79,30 +79,60 @@ def raises(name: str, fn, needle: str = "") -> None:
 # ---------------------------------------------------------------------------
 # 合成データ
 # ---------------------------------------------------------------------------
-def synth_sectionset(lengths: dict = None) -> sfsec.SectionSet:
-    """9 区間の SectionSet。幾何は使わないので直線ポリラインで足りる。"""
+def synth_sectionset(lengths: dict = None,
+                     delta_ms: float = None) -> sfsec.SectionSet:
+    """9 区間の SectionSet。幾何は使わないので直線ポリラインで足りる。
+
+    `delta_ms` を渡すと `meta.aggregation.delta_ms` に書く (= Phase A で観測量の
+    定義に入り、`config_fingerprint` の fatal 材料にもなる値)。
+    """
     lengths = lengths or SECTION_LENGTHS
     secs = []
     for sid, L in lengths.items():
         P = np.array([[0.0, 0.0, 0.0], [L, 0.0, 0.0]])
         secs.append(sfsec.Section(section_id=sid, lanelet_ids=["1"], heading_rad=0.0,
                                   length_m=L, polyline=P, arc=sfsec.polyline_arc(P)))
-    doc = {"meta": {"aggregation": dict(sfsec.DEFAULT_AGGREGATION),
-                    "map_sha256": "0" * 64}, "sections": []}
+    agg = dict(sfsec.DEFAULT_AGGREGATION)
+    if delta_ms is not None:
+        agg["delta_ms"] = delta_ms
+    doc = {"meta": {"aggregation": agg, "map_sha256": "0" * 64}, "sections": []}
     ss = sfsec.SectionSet(sections=secs, doc=doc, file_sha256="a" * 64)
     return ss
 
 
+# 分子の流儀の差 (`regress` − `regress_arc`)。実測は odaiba_shinagawa で
+# −0.040 〜 −0.043%。合成では固定値を置いて「検出器が素通しで出てくる」ことだけ見る。
+REGRESS_GAP_FRAC: float = -4.0e-4
+
+
 def synth_rows(ss: sfsec.SectionSet, run_id: str = "synth",
-               x_hat: dict = None) -> list[dict]:
-    """全区間が P2 を余裕で通る passes.csv 行。閾値との差が読めるようにしてある。"""
+               x_hat: dict = None, dv_over_D: dict = None,
+               delta_ms: float = None) -> list[dict]:
+    """全区間が P2 を余裕で通る passes.csv 行。閾値との差が読めるようにしてある。
+
+    `x_hat` は **主の観測量** (`x_hat_regress_arc`) の区間値。端点 (`x_hat_arc`) にも
+    同じ値を置く —— 合成データで 2 つを食い違わせる意味が無く、同値にしておけば
+    「推定量を差し替えても x̂_run が動かない」という退行検出器がタダで手に入る。
+
+    `dv_over_D` / `delta_ms` を渡すと **Stage 1 と同じ順序** (区間ごとに δ を当てる) で
+    補正後の列を作る。`x_hat` は補正前 (`*_raw`) の値として扱う。
+    """
     x_hat = x_hat or X_HAT_RUN1
     w = ss.weights()
+    delta_s = None if delta_ms is None else delta_ms * 1e-3
     rows = []
     for i, sid in enumerate(ss.ids):
         L = ss[sid].length_m
         x = x_hat[sid]
         d_wheel = L / x
+        dvd = float("nan") if dv_over_D is None else dv_over_D[sid]
+        x_reg_arc_raw = x
+        x_reg_raw = x * (1.0 + REGRESS_GAP_FRAC)
+        if delta_s is None:
+            x_reg_arc, x_reg = x_reg_arc_raw, x_reg_raw
+        else:
+            x_reg_arc = sfobs.delta_correct(x_reg_arc_raw, dvd, delta_s)
+            x_reg = sfobs.delta_correct(x_reg_raw, dvd, delta_s)
         rows.append({
             "run_id": run_id, "section_id": sid, "length_m": L, "weight": w[sid],
             "pass_idx": 0, "found": True, "reason": "",
@@ -114,6 +144,13 @@ def synth_rows(ss: sfsec.SectionSet, run_id: str = "synth",
             "d_arc_m": L, "d_chord_m": L * 0.9999, "d_wheel_m": d_wheel,
             "x_hat_arc": x, "x_hat_chord": x * 0.9999,
             "arc_chord_pct": 100.0 * (1.0 / 0.9999 - 1.0),
+            "x_hat_regress_arc": x_reg_arc, "x_hat_regress": x_reg,
+            "x_hat_regress_arc_raw": x_reg_arc_raw, "x_hat_regress_raw": x_reg_raw,
+            "regress_gap_pct": 100.0 * REGRESS_GAP_FRAC,
+            "regress_n_poses": int(L / 0.95), "regress_intercept_m": 0.0,
+            "regress_resid_rms_m": 0.012,
+            "delta_ms_applied": float("nan") if delta_ms is None else float(delta_ms),
+            "v_entry": 10.0, "v_exit": 10.0, "dv": 0.0, "dv_over_D": dvd,
             "coverage": 1.0, "contiguous": True, "env_all_zero": True, "v_min": 9.5,
             "wz_abs_p99": 0.012, "wz_abs_max": 0.018, "wz_over_node_gate_frac": 0.02,
             "lat_range_m": 0.3, "lat_off_med_m": -0.15, "lat_off_mean_m": -0.14,
@@ -320,7 +357,10 @@ def test_p2_gates(tmp: Path) -> None:
         ("車輪速 欠測", {"vel_gap_max_s": 0.3}, "vel_gap_max_s"),
         ("IMU 欠測 (V8②)", {"imu_gap_max_s": 0.3}, "imu_gap_max_s"),
         ("IMU が丸ごと無い (V8②)", {"imu_gap_max_s": None}, "imu_gap_max_s_missing"),
-        ("観測量が nan", {"x_hat_arc": None}, "x_hat_finite"),
+        # 観測量のゲートは 2 つに分けてある。**どちらが欠けたかがヒストグラムで分かる**
+        # ことが目的（回帰だけ nan = 窓内 pose 不足 / 端点も nan = 車輪積分が壊れている）。
+        ("端点の観測量が nan", {"x_hat_arc": None}, "x_hat_finite"),
+        ("回帰の観測量が nan", {"x_hat_regress_arc": None}, "x_hat_regress_finite"),
         ("通過が取れていない", {"found": False, "reason": "no_contiguous_block"},
          "found"),
     ]
@@ -362,6 +402,21 @@ def test_p2_gates(tmp: Path) -> None:
     check("failed の順序は P2_GATES の順",
           list(got) == ["contiguous", "v_min", "coverage"][::-1][::-1]
           or list(got) == [g for g in sfagg2.P2_GATES if g in got], str(got))
+
+    # **観測量のゲートは推定量に依らない。** P2 は estimator を知らない（知ると採否が
+    # 推定量依存になる）ので、どの推定量を選んでも `run_value` が全区間を使えるように
+    # 「全部の観測量が有限」を求めている。これが無いと、端点で P2 を通した走行で
+    # 回帰が nan の区間が `sections_used` から外れ、`assert_full_coverage` が V7 違反で
+    # 例外になる。**その退行の検出器がこれ。**
+    only_reg_nan = mutate(tmp, ss, "sf_011", x_hat_regress_arc=None)
+    v = sfagg2.p2_verdict(only_reg_nan, ss.aggregation)
+    check("回帰だけ nan でも P2 は落ちる (V7 を守るため)",
+          not v.verdict and v.gate_histogram().get("x_hat_regress_finite") == 1,
+          str(v.gate_histogram()))
+    for est in sfagg2.ESTIMATORS:
+        rvx = sfagg2.run_value(only_reg_nan, ss, estimator=est)
+        check(f"estimator={est}: P2 が落ちる以上 V7 の例外経路には入らない",
+              not (v.verdict and rvx.sections_missing))
 
     # 閾値の上書きが効くこと (CLI 上書きの経路)。
     strict = sfsec.AggregationParams.from_meta(ss.meta, min_speed=12.0)
@@ -407,17 +462,40 @@ def test_run_value(tmp: Path) -> None:
     check("サンプル数を桁で変えても x̂_run は同一 (長さ重み)",
           sfagg2.run_value(skew, ss).x_hat_run == rv.x_hat_run)
 
+    # --- 推定量の選択 (Phase A で 2 -> 4) --------------------------------
+    check("既定は Phase A の主の観測量 (回帰 + δ)",
+          rv.estimator == sfagg2.DEFAULT_ESTIMATOR == "regress_arc", rv.estimator)
     rvc2 = sfagg2.run_value(tbl, ss, estimator="chord")
     check("--estimator chord は弦長側を主にする",
           abs(rvc2.x_hat_run - rv.x_hat_run_chord) < 1e-15
           and rvc2.x_hat_run_arc == rv.x_hat_run_arc)
-    check("弧長と弦長の両方が必ず出る",
-          rv.x_hat_run_arc is not None and rv.x_hat_run_chord is not None)
+    check("4 つの推定量が必ず全部出る (どれを選んでも)",
+          all(getattr(rvc2, a) is not None for a in
+              ("x_hat_run_arc", "x_hat_run_chord",
+               "x_hat_run_regress_arc", "x_hat_run_regress")))
+    for est in sfagg2.ESTIMATORS:
+        r = sfagg2.run_value(tbl, ss, estimator=est)
+        col = {"regress_arc": "x_hat_run_regress_arc", "arc": "x_hat_run_arc",
+               "chord": "x_hat_run_chord", "regress": "x_hat_run_regress"}[est]
+        check(f"estimator={est} は {col} を主にする",
+              r.x_hat_run == getattr(r, col))
+        check(f"estimator={est} でも併記は同じ値", r.x_hat_run_arc == rv.x_hat_run_arc)
     check("arc_chord_gap は (弧長 − 弦長)/弦長 [%]",
           abs(rv.arc_chord_gap - 100.0 * (rv.x_hat_run_arc - rv.x_hat_run_chord)
               / rv.x_hat_run_chord) < 1e-12, f"{rv.arc_chord_gap:+.4f}%")
+    # **構成ドリフトの検出器** (計画書 §2.3 / §7-4)。分子の流儀の差なので、
+    # ここが素通しで出てくること自体が仕様 —— ベースラインで記録して比べる量。
+    check("regress_gap は (投影分子 − 弧長分子)/弧長分子 [%]",
+          abs(rv.regress_gap - 100.0 * REGRESS_GAP_FRAC) < 1e-9,
+          f"{rv.regress_gap:+.4f}%")
+    # 合成では端点と回帰に同じ値を置いてあるので、動きはゼロ。**実データでは
+    # SW +0.012% / NE −0.007%** (計画書 §1 到達目標 #4) が想定。
+    check("endpoint_gap は回帰が端点からどれだけ動いたか [%]",
+          abs(rv.endpoint_gap) < 1e-12, f"{rv.endpoint_gap:+.6f}%")
     raises("未知の estimator は拒否",
            lambda: sfagg2.run_value(tbl, ss, estimator="regression"), "未知")
+    check("`regression` ではなく `regress_arc` が正しい名前",
+          "regress_arc" in sfagg2.ESTIMATORS and "regression" not in sfagg2.ESTIMATORS)
 
 
 # ---------------------------------------------------------------------------
@@ -753,76 +831,162 @@ def _dump_sections_yaml(path: Path, ss: sfsec.SectionSet) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 9. δ 補正の QC (実装 #4)
+# 9. δ 補正 — **Phase A で QC から観測量に昇格した**
 # ---------------------------------------------------------------------------
 def test_delta_qc(tmp: Path) -> None:
-    """**QC が観測量と採否と fingerprint を動かさない**ことが本題。
+    """**反転した不変条件**が本題。
 
-    δ の値そのものより、「補正を併記しても x̂_run も p2_verdict も
-    config_fingerprint も 1 ビットも動かない」が守られているかを見る。ここが破れると
-    δ の推定値ひとつで走行間の比較可能性が壊れる (doc §10.3 #4)。
+    実装 #4 の時点では「δ を併記しても x̂_run も p2_verdict も config_fingerprint も
+    1 ビットも動かない」ことを固定していた。Phase A でその 3 つのうち 2 つを意図的に
+    反転させた (doc §18.5 / phase_A 計画書 §2.1):
+
+      * `x_hat_regress_arc` / `x_hat_regress` に **当てる** (Stage 1 の仕事)
+      * `config_fingerprint` の fatal 材料に **入れる** (`AggregationParams.delta_ms`)
+      * ただし **P2 の採否には効かせない** — ここだけは据え置き
+
+    残っていた制約理由は「δ の正体が未確定」だったこと (doc §17 で車両側の CAN 到着
+    時刻 stamp と確定)。Stage 2 のこの QC は **検算と感度**に役が変わった。
     """
-    print("\n[9] δ 補正の QC (実装 #4)")
+    print("\n[9] δ 補正 (Phase A で観測量に昇格)")
     ss = synth_sectionset()
     ids = list(ss.ids)
+    delta_ms, delta = 45.9, 0.0459
 
     # (a) 古い passes.csv (dv_over_D 列が空) では静かに諦める
     tbl0 = sfagg2.load_passes(write_passes(tmp, synth_rows(ss), run_id="nodv"),
                               run_id="nodv")
     rv0 = sfagg2.run_value(tbl0, ss)
-    qc0 = sfagg2.delta_qc(tbl0, ss, rv0, 0.0459)
+    qc0 = sfagg2.delta_qc(tbl0, ss, rv0, delta)
     check("dv_over_D 列が無い passes.csv では available=False",
           qc0["available"] is False)
     check("必須列には足していない (旧 passes.csv が読める)",
           "dv_over_D" not in sfagg2.REQUIRED_COLUMNS)
-    check("P2 のゲートには入っていない", "dv_over_D" not in sfagg2.P2_GATES)
+    check("**据え置き**: P2 のゲートには入っていない", "dv_over_D" not in sfagg2.P2_GATES)
 
     # (b) Δv/D を入れる。1 区間だけ大きく減速したことにする
-    rows = synth_rows(ss, run_id="dv")
-    for i, r in enumerate(rows):
-        r["v_entry"], r["v_exit"] = 10.0, 10.0
-        r["dv"], r["dv_over_D"] = 0.0, 0.0
-    rows[0]["v_entry"], rows[0]["v_exit"] = 10.0, 8.0
-    rows[0]["dv"] = -2.0
-    rows[0]["dv_over_D"] = -2.0 / rows[0]["d_wheel_m"]
-    path = write_passes(tmp, rows, run_id="dv")
-    tbl = sfagg2.load_passes(path, run_id="dv")
-    rv = sfagg2.run_value(tbl, ss)
+    dvd = {sid: 0.0 for sid in ids}
+    dvd[ids[0]] = -2.0 / (ss[ids[0]].length_m / X_HAT_RUN1[ids[0]])
 
-    qc = sfagg2.delta_qc(tbl, ss, rv, None)
+    rows_raw = synth_rows(ss, run_id="dv", dv_over_D=dvd)          # δ 未適用
+    path_raw = write_passes(tmp, rows_raw, "dv")
+    tbl_raw = sfagg2.load_passes(path_raw, run_id="dv")
+    rv_raw = sfagg2.run_value(tbl_raw, ss)
+
+    qc = sfagg2.delta_qc(tbl_raw, ss, rv_raw, None)
     check("δ 未指定でも感度は出る",
           qc["available"] and qc["delta_s"] is None
           and math.isfinite(qc["sensitivity_pct_per_ms"]),
           f"{qc['sensitivity_pct_per_ms']:+.6f} %/ms")
 
-    delta = 0.0459
-    qc = sfagg2.delta_qc(tbl, ss, rv, delta)
     sid = ids[0]
-    # 期待値は **csv から読み戻した値** で作る (書き出しが 12 桁に丸めるため)。
-    want = 100.0 * delta * tbl[sid].get("dv_over_D")
+    qc = sfagg2.delta_qc(tbl_raw, ss, rv_raw, delta)
+    want = 100.0 * delta * tbl_raw[sid].get("dv_over_D")
     check("バイアス [%] = 100·δ·Δv/D",
           abs(qc["bias_pct_by_section"][sid] - want) < 1e-15,
           f"{qc['bias_pct_by_section'][sid]:+.6f}%")
     check("Δv=0 の区間は補正で動かない",
           abs(qc["x_hat_corrected_by_section"][ids[1]]
-              - tbl[ids[1]].get("x_hat_arc")) < 1e-15)
-    check("減速区間だけ補正が効く (δ<0·Δv なので x̂ は上がる)",
-          qc["x_hat_corrected_by_section"][sid] > tbl[sid].get("x_hat_arc"))
+              - tbl_raw[ids[1]].get("x_hat_regress_arc_raw")) < 1e-15)
+    check("減速区間だけ補正が効く (δ·Δv<0 なので x̂ は上がる)",
+          qc["x_hat_corrected_by_section"][sid]
+          > tbl_raw[sid].get("x_hat_regress_arc_raw"))
+    check("δ が構成に無ければ観測量には当たっていない (what-if のまま)",
+          qc["delta_applied_in_observable"] is False
+          and qc["reproduces_x_hat_run"] is None)
 
-    # (c) 観測量・採否・fingerprint が動かない
-    meta = synth_meta(rows, ss, path)
-    a = sfagg2.aggregate_run(tbl, ss, meta=meta)
-    b = sfagg2.aggregate_run(tbl, ss, meta=meta, delta_s=delta)
-    check("x̂_run が動かない", a["x_hat_run"] == b["x_hat_run"])
-    check("p2_verdict が動かない", a["p2_verdict"] == b["p2_verdict"])
-    check("config_fingerprint が動かない",
-          a["config_fingerprint"] == b["config_fingerprint"],
-          b["config_fingerprint"][:16])
-    rest_a = {k: v for k, v in a.items() if k != "delta_qc"}
-    rest_b = {k: v for k, v in b.items() if k != "delta_qc"}
-    check("delta_qc 以外は 1 ビットも変わらない", rest_a == rest_b)
-    check("補正値は x̂_run とは別キーに出る",
-          b["delta_qc"]["x_hat_run_corrected"] != b["x_hat_run"])
+    # (c) **反転 1** — δ を構成に書くと観測量が動く
+    ss_d = synth_sectionset(delta_ms=delta_ms)
+    rows_d = synth_rows(ss_d, run_id="dvd", dv_over_D=dvd, delta_ms=delta_ms)
+    path_d = write_passes(tmp, rows_d, "dvd")
+    tbl_d = sfagg2.load_passes(path_d, run_id="dvd")
+    rv_d = sfagg2.run_value(tbl_d, ss_d)
+    check("**反転**: δ を入れると x̂_run が動く",
+          rv_d.x_hat_run != rv_raw.x_hat_run,
+          f"{rv_raw.x_hat_run:.9f} -> {rv_d.x_hat_run:.9f}")
+    w = ss.weights()
+    # x̂/(1+δ·Δv/D) なので **向きは逆**。一次で −100·δ·Σw·Δv/D、二次の残りが 5e-6 %。
+    shift = 100.0 * (rv_d.x_hat_run - rv_raw.x_hat_run) / rv_raw.x_hat_run
+    check("動く向きと大きさは −100·δ·Δv/D の加重平均 (一次)",
+          abs(shift + sum(w[s] * 100.0 * delta * dvd[s] for s in ids)) < 2e-5,
+          f"{shift:+.6f}%")
+    check("端点推定量には当たらない (旧観測量との対比が保たれる)",
+          all(tbl_d[s].get("x_hat_arc") == tbl_raw[s].get("x_hat_arc") for s in ids))
+    # `endpoint_gap` は **推定量を替えたことによる動き**。端点列に δ が当たっていない
+    # 以上、補正後の回帰と突き合わせたら δ のぶんが混ざる。**δ 未補正どうしで比べる**
+    # ので、δ を入れても動かないのが正しい (δ の動きは delta_qc 側が持つ)。
+    check("endpoint_gap は δ で動かない (δ 未補正どうしの比較)",
+          abs(rv_d.endpoint_gap - rv_raw.endpoint_gap) < 1e-12,
+          f"{rv_raw.endpoint_gap:+.6f}% -> {rv_d.endpoint_gap:+.6f}%")
+    check("regress_gap も δ で動かない (δ は両方に同じ係数で当たる)",
+          abs(rv_d.regress_gap - rv_raw.regress_gap) < 1e-9,
+          f"{rv_raw.regress_gap:+.6f}% -> {rv_d.regress_gap:+.6f}%")
+    check("δ 未補正の走行代表値も併記される (検算の材料)",
+          abs(rv_d.x_hat_run_regress_arc_raw - rv_raw.x_hat_run) < 1e-12)
+
+    # (d) **検算** — `*_raw` + δ から Stage 1 の値を再現できる
+    qc_d = sfagg2.delta_qc(tbl_d, ss_d, rv_d, delta)
+    check("delta_applied_in_observable", qc_d["delta_applied_in_observable"] is True)
+    check("`*_raw` 列を見ている (二重補正しない)",
+          qc_d["raw_column"] == "x_hat_regress_arc_raw")
+    check("**検算**: raw + δ が x̂_run を再現する", qc_d["reproduces_x_hat_run"] is True)
+    check("補正で動いた量 [%] は raw 基準",
+          abs(qc_d["x_hat_run_shift_pct"] - shift) < 1e-6,
+          f"{qc_d['x_hat_run_shift_pct']:+.6f}%")
+
+    # 順序の退行検出器: **区間ごとに当ててから加重平均** (逆順だと Δv/D の違いが潰れる)。
+    x_raw_run = sum(w[s] * tbl_d[s].get("x_hat_regress_arc_raw") for s in ids)
+    dvd_w = sum(w[s] * dvd[s] for s in ids)
+    check("平均してから補正した値とは一致しない (順序が効いている)",
+          abs(sfobs.delta_correct(x_raw_run, dvd_w, delta) - rv_d.x_hat_run) > 1e-12,
+          f"{sfobs.delta_correct(x_raw_run, dvd_w, delta):.12f} vs {rv_d.x_hat_run:.12f}")
+
+    # (e) **反転 2** — δ は fingerprint を割る
+    meta_raw = synth_meta(rows_raw, ss, path_raw)
+    meta_d = synth_meta(rows_d, ss_d, path_d)
+    a = sfagg2.aggregate_run(tbl_raw, ss, meta=meta_raw)
+    b = sfagg2.aggregate_run(tbl_d, ss_d, meta=meta_d)
+    check("**反転**: δ が違えば config_fingerprint が割れる",
+          a["config_fingerprint"] != b["config_fingerprint"],
+          f"{a['config_fingerprint'][:12]} != {b['config_fingerprint'][:12]}")
+    check("割れているので Stage 3 は混ぜない", sfcfg.mixed_config([a, b]))
+    check("**据え置き**: P2 の採否は δ で動かない",
+          a["p2_verdict"] == b["p2_verdict"] is True)
+
+    # (f) **passes.csv 自身と構成を突き合わせる**（fingerprint は構成しか見ていない）
+    #     ここが抜けると「δ 補正済みの passes.csv を δ 無しの構成で集計」が静かに通り、
+    #     補正後の x̂_run が「δ 無し」の digest で記録されて未補正の走行と平均される。
+    check("delta_ms_in_passes は passes.csv の記録を返す",
+          sfagg2.delta_ms_in_passes(tbl_d) == delta_ms
+          and sfagg2.delta_ms_in_passes(tbl_raw) is None)
+    raises("δ 補正済みの passes.csv を δ 無しの構成で集計したら止まる",
+           lambda: sfagg2.aggregate_run(tbl_d, ss, meta=meta_raw), "δ の食い違い")
+    raises("構成に δ を足して再抽出していない passes.csv も止まる",
+           lambda: sfagg2.aggregate_run(tbl_raw, ss_d, meta=meta_d), "δ の食い違い")
+    ss_d2 = synth_sectionset(delta_ms=40.0)
+    raises("δ の値が違うだけでも止まる",
+           lambda: sfagg2.aggregate_run(tbl_d, ss_d2, meta=meta_d), "δ の食い違い")
+    check("一致していれば通る（偽陽性が無い）",
+          sfagg2.aggregate_run(tbl_d, ss_d, meta=meta_d)["p2_verdict"] is True)
+    # 1 走行の中で δ が混在していたら Stage 1 の壊れ方
+    mixed = [dict(r) for r in rows_d]
+    mixed[0]["delta_ms_applied"] = 30.0
+    tbl_mixed = sfagg2.load_passes(write_passes(tmp, mixed, "dvmix"), run_id="dvmix")
+    raises("1 走行の中で δ が混在していたら止まる",
+           lambda: sfagg2.delta_ms_in_passes(tbl_mixed), "揃っていない")
+
+    # (g) 二重補正の事故を構造的に止める
+    raises("構成と違う δ で検算しようとしたら止まる",
+           lambda: sfagg2.aggregate_run(tbl_d, ss_d, meta=meta_d, delta_s=0.030),
+           "δ の食い違い")
+    check("δ を省略すると構成から取る",
+          abs(sfagg2.aggregate_run(tbl_d, ss_d, meta=meta_d)["delta_qc"]["delta_s"]
+              - delta) < 1e-15)
+    # 構成に δ を足したのに **再抽出していない** passes.csv は検算で落ちる
+    # (`delta_ms_applied` が空のまま = Stage 1 が当てていない)。
+    qc_stale = sfagg2.delta_qc(tbl_raw, ss_d, sfagg2.run_value(tbl_raw, ss_d), delta)
+    check("構成だけ δ を足して再抽出していない passes.csv は当たっていない扱い",
+          qc_stale["delta_applied_in_observable"] is False)
+
 
 
 # ---------------------------------------------------------------------------

@@ -244,6 +244,12 @@ meta:
     max_lat_range_m: 3.0
     max_lat_offset_m: 1.75
     weights: length
+    # δ [ms]: pose に対する velocity_status の stamp オフセット (Phase A)。
+    # 観測量 (x_hat_regress_*) に当たり、config_fingerprint の fatal 材料に入る。
+    # 出どころ: odaiba_shinagawa / 2026-07-23 / 車両 e14508f0 の 14 走行平均
+    # (sf_delta_identity.py lag。独立な 4 経路 45.7 / 45.9 / 44.9 / 52.0 ms が一致)。
+    # 別の車両・別日の構成ではこの値を流用せず、測り直してから書くこと。
+    delta_ms: 45.9
 sections:
 - section_id: sf_101
   lanelet_ids:

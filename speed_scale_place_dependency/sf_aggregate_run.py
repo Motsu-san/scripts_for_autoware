@@ -146,7 +146,11 @@ def print_verdict(p2: sfagg2.P2Result, rv: sfagg2.RunValue) -> None:
 
 
 def print_delta_qc(qc: dict) -> None:
-    """実装 #4。**QC の併記であって観測量ではない** — 上の x̂_run は動いていない。"""
+    """Phase A: δ は Stage 1 で**観測量に当たっている**。ここは検算と感度の併記。
+
+    `delta_applied_in_observable` が True なら上の x̂_run は補正後の値で、この節は
+    「`*_raw` + δ でそれを再現できるか」を見せる。False なら従来どおりの what-if。
+    """
     if not qc:
         return
     if not qc.get("available"):
@@ -155,23 +159,48 @@ def print_delta_qc(qc: dict) -> None:
     print(f"\n[δ QC] Δv/D 加重平均 {qc['dv_over_D_weighted_mean']:+.5f} /s   "
           f"|Δv/D| 最大 {qc['dv_over_D_absmax']:.5f} /s   "
           f"感度 {qc['sensitivity_pct_per_ms']:+.5f} % / δ 1 ms")
+    applied = bool(qc.get("delta_applied_in_observable"))
     if qc.get("delta_s") is None:
-        print(f"       δ 未指定なので補正値は出さない。{qc['delta_note']}")
-        print("       (--delta-ms で渡すと x̂_run_corrected を併記する。"
-              "x̂_run 自体は変わらない)")
+        # **構成が δ 未設定でも、passes.csv には δ が当たっていることがある。**
+        # そのとき「δ を書けば観測量に当たる」と案内すると、**すでに当たっている δ を
+        # もう一度足せ**と言うことになる。実態 (`delta_ms_applied`) を先に出す。
+        # この状態は `aggregate_run` の `check_delta_against_config` が例外にするので
+        # 通常は到達しないが、`delta_qc` を単独で呼ぶ経路のために残しておく。
+        if applied:
+            print(f"       **構成は δ 未設定なのに passes.csv には "
+                  f"{qc.get('delta_ms_in_passes')} ms が当たっている。**"
+                  " 上の x̂_run は補正後の値。")
+            print("       sections.yaml の meta.aggregation.delta_ms に同じ値を書くか、"
+                  "δ 無しで再抽出すること")
+            return
+        print(f"       δ 未設定なので補正値は出さない。{qc['delta_note']}")
+        print("       (sections.yaml の meta.aggregation.delta_ms に書くと"
+              " 観測量に当たる。CLI からは渡せない)")
         return
     shift = qc.get("x_hat_run_shift_pct")
     corr = qc.get("x_hat_run_corrected")
+    raw = qc.get("x_hat_run_raw")
     print(f"       δ = {qc['delta_s'] * 1e3:.1f} ms   "
-          + (f"x̂_run 補正後 {corr:.9f} ({shift:+.4f}%)"
-             if corr is not None else "x̂_run 補正後: 算出しない (区間が欠けている)"))
+          + (f"x̂_run {raw:.9f} (補正前) -> {corr:.9f} ({shift:+.4f}%)"
+             if corr is not None and raw is not None
+             else "x̂_run 補正後: 算出しない (区間が欠けている)"))
     worst = sorted(qc.get("bias_pct_by_section", {}).items(),
                    key=lambda kv: -abs(kv[1]))[:3]
     if worst:
         print("       区間別バイアス (大きい順): "
               + " / ".join(f"{k} {v:+.4f}%" for k, v in worst))
-    print("       ※ 採否・x̂_run・config_fingerprint には効かせていない。"
-          "δ の正体 (stamp のずれか pose の実効遅れか) は未確定")
+    if applied:
+        repro = qc.get("reproduces_x_hat_run")
+        print(f"       ※ δ は観測量 ({qc['estimator']}) に当たっている。"
+              f"検算: {'再現 OK' if repro else '**再現しない**'} "
+              f"({qc['raw_column']} + δ -> 上の x̂_run)")
+        if not repro:
+            print("         → passes.csv の δ と構成の δ が食い違っている可能性。"
+                  "再抽出すること")
+        print("       ※ config_fingerprint は δ ごとに割れる。P2 の採否には効かせない")
+    else:
+        print(f"       ※ 推定量 {qc['estimator']} には δ が当たっていないので、"
+              "上は「当てたらどうなるか」。x̂_run も採否も動いていない")
 
 
 # ---------------------------------------------------------------------------
@@ -192,8 +221,9 @@ def aggregate_one(passes_path: Path, ss: sfsec.SectionSet,
     payload = sfagg2.aggregate_run(tbl, ss, params=params, estimator=args.estimator,
                                    meta=meta, meta_path=meta_path,
                                    overrides=overrides,
-                                   delta_s=(None if args.delta_ms is None
-                                            else args.delta_ms * 1e-3))
+                                   # δ は構成 (sections.yaml) 由来。CLI からは渡せない。
+                                   delta_s=(None if params.delta_ms is None
+                                            else params.delta_ms * 1e-3))
     payload["generated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     payload["tool_version"] = tool_version()
     payload["elapsed_s"] = round(time.time() - t0, 4)
@@ -210,6 +240,17 @@ def aggregate_one(passes_path: Path, ss: sfsec.SectionSet,
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+
+    if args.delta_ms is not None:
+        # Phase A: δ は観測量の一部になったので、CLI から走行ごとに渡せてはいけない。
+        # 黙って無視すると「渡したつもり」で二重補正や未補正に気づけないので止める。
+        print("エラー: --delta-ms は廃止した (Phase A)。δ は観測量に昇格したので、"
+              "sections.yaml の meta.aggregation.delta_ms に書くこと。\n"
+              "       そこに書いた値は config_fingerprint の fatal 材料に入るので、"
+              "δ が違う走行は自動的に別グループになる。\n"
+              "       δ を振って感度を見るなら sf_window_sensitivity.py --deltas-ms。",
+              file=sys.stderr)
+        return 2
 
     paths: list[Path] = []
     for spec in args.passes:
@@ -276,13 +317,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         groups = sfcfg.group_runs([r for r, _ in results])
         print(f"\n[構成] グループ {len(groups)} 個 / {len(results)} 走行")
         for d, ids in groups.items():
-            print(f"  {sfcfg.short(d)}...  {len(ids)} 走行: {', '.join(ids)}")
+            # 鍵は (config_fingerprint, estimator) の組なので両方出す。
+            print(f"  {sfcfg.describe_group_key(d)}  {len(ids)} 走行: {', '.join(ids)}")
         if len(groups) > 1:
             for line in sfcfg.explain_groups([r for r, _ in results]):
                 print(f"  ! {line}", file=sys.stderr)
             if not args.allow_mixed_config:
-                print("エラー: config_fingerprint が違う走行が混ざっている "
-                      "(続けるには --allow-mixed-config)", file=sys.stderr)
+                print("エラー: config_fingerprint か estimator が違う走行が"
+                      "混ざっている (続けるには --allow-mixed-config)", file=sys.stderr)
                 return 2
 
     # V7 (走行間)。正式には Stage 3 の担当だが、複数渡されたならここでも見る。
@@ -322,8 +364,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="runs/<run_id>.passes.csv (複数可 / glob 可)")
     ap.add_argument("-o", "--output", type=Path, default=Path("runs"),
                     help="出力ディレクトリ")
-    ap.add_argument("--estimator", choices=sfagg2.ESTIMATORS, default="arc",
-                    help="x̂_run の主推定量 (両方とも run.json に残る)")
+    ap.add_argument("--estimator", choices=sfagg2.ESTIMATORS,
+                    default=sfagg2.DEFAULT_ESTIMATOR,
+                    help="x̂_run の主推定量 (どれを選んでも 4 つとも run.json に残る)。"
+                         "既定は Phase A で `arc` (端点) から `regress_arc` に変えた")
     ap.add_argument("--run-id", default="",
                     help="省略時は passes.csv の run_id 列")
     ap.add_argument("--meta", type=Path, default=None,
@@ -334,12 +378,15 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--allow-mixed-config", action="store_true",
                     help="構成が食い違っていても続ける (設計 §構成の同一性チェック。"
                          "その事実は run.json の config.issues に残る)")
+    # `--delta-ms` は **Phase A で廃止した。** δ は観測量に昇格し、
+    # `sections.yaml` の `meta.aggregation.delta_ms` (= config_fingerprint の fatal 材料)
+    # から読む。CLI から走行ごとに渡せる状態のままだと **二重に当たる**ので受け付けない。
+    # δ を振って感度を見る用途は `sf_window_sensitivity.py --deltas-ms` が担う。
     ap.add_argument("--delta-ms", type=float, default=None,
-                    help="[ms] velocity_status の pose に対する相対オフセット δ。"
-                         "渡すと x̂/(1+δ·Δv/D) を **QC として併記** する "
-                         "(実装 #4)。x̂_run も採否も config_fingerprint も動かない。"
-                         "省略しても δ 1 ms あたりの感度は出る。既定値は置かない "
-                         "— δ は構成ごとの定数なので測ってから渡すこと")
+                    help="**廃止 (Phase A)。** δ は sections.yaml の "
+                         "meta.aggregation.delta_ms に書くこと "
+                         "(観測量に昇格したので CLI から渡すと二重に当たる)。"
+                         "感度解析は sf_window_sensitivity.py --deltas-ms へ")
 
     g = ap.add_argument_group(
         "P2 の閾値 (既定は sections.yaml の meta.aggregation。上書きは run.json に残る)")

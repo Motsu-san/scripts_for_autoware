@@ -69,13 +69,18 @@ PASSES_BOOL_COLUMNS: tuple[str, ...] = (
     "found", "contiguous", "env_all_zero", "ndt_present")
 PASSES_INT_COLUMNS: tuple[str, ...] = (
     "pass_idx", "t_entry_ns", "t_exit_ns", "n_poses", "n_vel_samples",
-    "n_imu_samples", "n_ndt_samples", "gap_samples_max", "n_env_samples")
+    "n_imu_samples", "n_ndt_samples", "gap_samples_max", "n_env_samples",
+    # Phase A。回帰に実際に入った pose 本数 (`min_poses` を下回ると推定不能)。
+    "regress_n_poses")
 PASSES_STR_COLUMNS: tuple[str, ...] = ("run_id", "section_id", "reason", "env_hist")
 
 # passes.csv がこれを 1 つでも欠いていたら P2 は判定できない。
 REQUIRED_COLUMNS: tuple[str, ...] = (
     "run_id", "section_id", "length_m", "weight", "found",
     "d_arc_m", "d_chord_m", "d_wheel_m", "x_hat_arc", "x_hat_chord",
+    # Phase A の主の観測量。**旧 passes.csv (Phase A 前) はここで弾かれる** —
+    # 観測量が違うものを混ぜないための構造的な歯止め。再抽出すること。
+    "x_hat_regress_arc",
     "coverage", "contiguous", "env_all_zero", "ndt_present", "v_min",
     "wz_abs_max", "lat_range_m", "lat_off_med_m",
     "pose_gap_max_s", "vel_gap_max_s", "imu_gap_max_s")
@@ -292,7 +297,9 @@ def weights_sha256(ss: sfsec.SectionSet) -> str:
 P2_GATES: tuple[str, ...] = (
     "found", "coverage", "contiguous", "env_all_zero", "ndt_present", "v_min",
     "wz_abs_max", "lat_range_m", "lat_off_med_m",
-    "pose_gap_max_s", "vel_gap_max_s", "imu_gap_max_s", "x_hat_finite",
+    "pose_gap_max_s", "vel_gap_max_s", "imu_gap_max_s",
+    # 観測量が有限か。**2 つに分けてある** (`section_verdict` の注記)。
+    "x_hat_finite", "x_hat_regress_finite",
 )
 
 # 数値ゲートの向きと閾値の取り出し方。`(比較, AggregationParams の属性名)`。
@@ -377,10 +384,26 @@ def section_verdict(row: PassRow,
 
     x_arc = float(row.get("x_hat_arc", float("nan")))
     x_chord = float(row.get("x_hat_chord", float("nan")))
+    x_reg = float(row.get("x_hat_regress_arc", float("nan")))
     values["x_hat_arc"] = x_arc
     values["x_hat_chord"] = x_chord
+    values["x_hat_regress_arc"] = x_reg
+    # **端点と回帰の両方を求める。理由は推定量の選択と独立に V7 を守るため。**
+    # P2 は `estimator` を知らない (知ると採否が推定量依存になり、「P2 は推定量に
+    # 依らない」という不変条件が壊れる)。一方 `run_value` は選んだ推定量が nan の区間を
+    # `sections_used` から外すので、P2 が通ったのに区間が欠ける状態は
+    # `assert_full_coverage` が V7 違反として例外にする。**どちらの推定量を選んでも
+    # そこに落ちないためには、P2 の側で全部の観測量が有限であることを求めるしかない。**
+    #
+    # ゲート名は 2 つに分けてある。落ちたときに「回帰だけが取れなかった」
+    # (窓内 pose が `DEFAULT_MIN_REGRESS_POSES` 未満) のか「端点も取れなかった」
+    # (車輪積分が壊れている) のかが、ヒストグラムだけで分かるようにするため。
+    # 実データでの余裕は 7 倍以上 (最小 73 pose / 閾値 10) なので、
+    # **これが出たら区間設計か pose レートのほうを疑う。**
     if not np.isfinite(x_arc):
         failed.append("x_hat_finite")
+    if not np.isfinite(x_reg):
+        failed.append("x_hat_regress_finite")
 
     # 判定には使わないが、落ちた理由を読むときに要る値。
     for k in ("d_arc_m", "d_chord_m", "d_wheel_m", "arc_chord_pct", "weight",
@@ -451,10 +474,82 @@ def p2_verdict(tbl: PassTable,
 
 
 # ---------------------------------------------------------------------------
+# δ の突き合わせ (Phase A)
+# ---------------------------------------------------------------------------
+def delta_ms_in_passes(tbl: PassTable) -> Optional[float]:
+    """Stage 1 が実際に当てた δ [ms]。当てていなければ `None`。
+
+    **推測しない。** `passes.csv` の `delta_ms_applied` 列 —— Stage 1 が「自分が何を
+    当てたか」を書いた記録 —— だけを見る。構成 (`sections.yaml` の `delta_ms`) から
+    推測すると、**構成に δ を足したが再抽出していない `passes.csv`** を当たっている
+    ものとして扱ってしまう。
+
+    `found=False` の行は全列が nan なので除く。1 走行の中で値が混在していたら
+    例外にする (Stage 1 は 1 走行を 1 つの構成で処理するので、混在は壊れ方である)。
+    """
+    vals = set()
+    for sid in tbl.ids:
+        v = tbl[sid].get("delta_ms_applied", float("nan"))
+        if v is not None and np.isfinite(float(v)):
+            vals.add(round(float(v), 9))
+    if not vals:
+        return None
+    if len(vals) > 1:
+        raise AggregateError(
+            "passes.csv の中で δ が揃っていない: "
+            f"{sorted(vals)} ms\n"
+            "  1 走行は 1 つの構成で抽出されるはずなので、これは Stage 1 の壊れ方。"
+            "再抽出すること")
+    return vals.pop()
+
+
+def check_delta_against_config(tbl: PassTable,
+                               params: sfsec.AggregationParams) -> None:
+    """`passes.csv` に当たっている δ と、構成の `delta_ms` が一致することを確かめる。
+
+    **`config_fingerprint` は「構成が何を指示したか」しか見ていない。** 観測量に実際に
+    何が当たったかは `passes.csv` にしか書いていないので、ここで突き合わせないと
+
+      * δ 補正済みの `passes.csv` を δ 無しの構成で集計 -> 補正後の x̂_run が
+        「δ 無し」の digest で記録され、**未補正の走行と同じ母集団として平均される**
+      * 構成に δ を足したが再抽出していない -> 未補正の x̂_run が「δ あり」の digest で記録される
+
+    がどちらも静かに通る。`meta.json` があれば `stage1_consistency` が窓の食い違いとして
+    拾うが、**`--no-meta` や meta.json を伴わずに `passes.csv` を運んだ場合は warn に
+    落ちる**ので、データ自身を正とするこの検査が要る。
+    """
+    applied = delta_ms_in_passes(tbl)
+    want = None if params.delta_ms is None else float(params.delta_ms)
+    if applied is None and want is None:
+        return
+    if applied is not None and want is not None and abs(applied - want) <= 1e-9:
+        return
+    fmt = lambda v: "無し" if v is None else f"{v:g} ms"  # noqa: E731
+    raise AggregateError(
+        "δ の食い違い: passes.csv に当たっている δ と構成 "
+        "(sections.yaml の meta.aggregation.delta_ms) が違う\n"
+        f"  passes.csv (delta_ms_applied): {fmt(applied)}\n"
+        f"  構成 (meta.aggregation.delta_ms): {fmt(want)}\n"
+        "  δ は観測量の一部なので、この 2 つが違う passes.csv は"
+        "その構成の母集団に入れられない。**同じ sections.yaml で再抽出すること**")
+
+
+# ---------------------------------------------------------------------------
 # 走行代表値
 # ---------------------------------------------------------------------------
-ESTIMATORS: tuple[str, ...] = ("arc", "chord")
-_ESTIMATOR_COLUMN = {"arc": "x_hat_arc", "chord": "x_hat_chord"}
+# Phase A で `regress_arc` を既定にした (doc §18.5 (1))。3 群 × 2 指標 (σ_run 中央値・
+# 窓くじ) のすべてで端点より良いので、ルートごとに切り替えず一律で使う。
+# `arc` (端点) と `regress` (投影分子) は **QC 併記用に残す** — 前者は旧観測量との対比、
+# 後者は `regress_gap` (構成ドリフトの検出器) の材料。
+#
+# **`estimator` は `config_fingerprint` に入れない。** Stage 1 が 4 列すべてを計算する
+# ので、入れると Stage 1 と Stage 2 の digest が原理的に一致しなくなる (`sfagg.config`
+# の「fatal に入れなかったもの」)。Stage 3 は `(config_fingerprint, estimator)` の組で
+# グループ分けすること。**観測量の定義変更で fingerprint を割る役は `delta_ms` が担う。**
+ESTIMATORS: tuple[str, ...] = ("regress_arc", "arc", "chord", "regress")
+_ESTIMATOR_COLUMN = {"regress_arc": "x_hat_regress_arc", "arc": "x_hat_arc",
+                     "chord": "x_hat_chord", "regress": "x_hat_regress"}
+DEFAULT_ESTIMATOR: str = "regress_arc"
 
 
 @dataclass(frozen=True)
@@ -471,16 +566,24 @@ class RunValue:
     x_hat_run: Optional[float]
     x_hat_run_arc: Optional[float]
     x_hat_run_chord: Optional[float]
-    arc_chord_gap: Optional[float]           # [%] (x̂_arc − x̂_chord)/x̂_chord
+    # Phase A の併記 (どれを選んでも 4 つとも出す)
+    x_hat_run_regress_arc: Optional[float] = None
+    x_hat_run_regress: Optional[float] = None
+    # δ 未補正の回帰 (`*_raw` 列の加重平均)。δ の検算と、端点との同条件比較に使う。
+    x_hat_run_regress_arc_raw: Optional[float] = None
+    x_hat_run_regress_raw: Optional[float] = None
+    arc_chord_gap: Optional[float] = None    # [%] (x̂_arc − x̂_chord)/x̂_chord
+    regress_gap: Optional[float] = None      # [%] (x̂_regress − x̂_regress_arc)/x̂_regress_arc
+    endpoint_gap: Optional[float] = None     # [%] (x̂_regress_arc − x̂_arc)/x̂_arc
     # 区間間ばらつきから作った加重SE [-]。**x̂_run の精度ではない** — 区間固有の
     # 場所効果 b_s (ε_map・弧長ノイズ上振れ) を含むので過大で、その b_s は
     # 走行差では消える (§4.1 補足④)。σ_run の一次推定は Stage 3 の走行間 std。
     # ここに置く理由は設計 §σ_run の「(a) N が小さく σ_run が推定できないときの
     # 代用 SE」と「(b) 診断用」の材料。
-    x_hat_run_se_sections: Optional[float]
-    n_eff_sections: float
-    sections_used: tuple[str, ...]
-    sections_missing: tuple[str, ...]
+    x_hat_run_se_sections: Optional[float] = None
+    n_eff_sections: float = float("nan")
+    sections_used: tuple[str, ...] = ()
+    sections_missing: tuple[str, ...] = ()
     weights: dict = field(default_factory=dict)
     x_hat_by_section: dict = field(default_factory=dict)
 
@@ -491,7 +594,13 @@ class RunValue:
             "x_hat_run": _jsonable(self.x_hat_run),
             "x_hat_run_arc": _jsonable(self.x_hat_run_arc),
             "x_hat_run_chord": _jsonable(self.x_hat_run_chord),
+            "x_hat_run_regress_arc": _jsonable(self.x_hat_run_regress_arc),
+            "x_hat_run_regress": _jsonable(self.x_hat_run_regress),
+            "x_hat_run_regress_arc_raw": _jsonable(self.x_hat_run_regress_arc_raw),
+            "x_hat_run_regress_raw": _jsonable(self.x_hat_run_regress_raw),
             "arc_chord_gap": _jsonable(self.arc_chord_gap),
+            "regress_gap": _jsonable(self.regress_gap),
+            "endpoint_gap": _jsonable(self.endpoint_gap),
             "x_hat_run_se_sections": _jsonable(self.x_hat_run_se_sections),
             "n_eff_sections": _jsonable(self.n_eff_sections),
             "sections_used": list(self.sections_used),
@@ -500,7 +609,7 @@ class RunValue:
 
 
 def run_value(tbl: PassTable, ss: sfsec.SectionSet,
-              estimator: str = "arc") -> RunValue:
+              estimator: str = DEFAULT_ESTIMATOR) -> RunValue:
     """`x̂_run = Σ w_s x̂_s`。重みは **sections.yaml の長さ重み** (走行に依らない)。
 
     設計: 「重みを走行ごとのサンプル数にしてはいけない」。`w_s` は `ss.weights()`
@@ -515,50 +624,99 @@ def run_value(tbl: PassTable, ss: sfsec.SectionSet,
     def col(name: str) -> dict:
         return {i: float(tbl[i].get(name, float("nan"))) for i in ids}
 
-    arc, chord = col("x_hat_arc"), col("x_hat_chord")
-    used = tuple(i for i in ids if np.isfinite(arc[i]) and np.isfinite(chord[i]))
+    cols = {name: col(c) for name, c in _ESTIMATOR_COLUMN.items()}
+    # δ 未補正の回帰。**端点との対比を同条件にする**ためだけに要る (下の endpoint_gap)。
+    cols_raw = {name: col(c) for name, c in _ESTIMATOR_RAW_COLUMN.items()}
+    arc, chord, sel = cols["arc"], cols["chord"], cols[estimator]
+    # 採用条件に「選んだ推定量が有限であること」を足す。arc / chord を選んだときは
+    # 従来どおり (no-op)。`regress_arc` が nan になるのは窓内 pose が 10 本未満のとき。
+    used = tuple(i for i in ids if np.isfinite(arc[i]) and np.isfinite(chord[i])
+                 and np.isfinite(sel[i]))
     missing = tuple(i for i in ids if i not in used)
     full = len(used) == len(ids)
 
     def agg(vals: dict) -> Optional[float]:
+        """9 区間そろっていて、かつ全て有限なときだけ返す。
+
+        併記用の列 (選んでいない推定量) は欠けうる — 旧 passes.csv には
+        `x_hat_regress_*` が無い — ので、そこで nan を撒かないための有限判定。
+        """
         if not full:
             return None
-        return sfobs.weighted_mean([vals[i] for i in ids], [w[i] for i in ids])
+        v = [vals[i] for i in ids]
+        if not all(np.isfinite(x) for x in v):
+            return None
+        return sfobs.weighted_mean(v, [w[i] for i in ids])
 
-    x_arc, x_chord = agg(arc), agg(chord)
-    prim = {"arc": x_arc, "chord": x_chord}[estimator]
-    gap = (100.0 * (x_arc - x_chord) / x_chord
-           if x_arc is not None and x_chord not in (None, 0.0) else None)
-    se = (sfobs.weighted_se([{"arc": arc, "chord": chord}[estimator][i] for i in ids],
-                            [w[i] for i in ids]) if full else None)
+    x = {name: agg(vals) for name, vals in cols.items()}
+    x_raw = {name: agg(vals) for name, vals in cols_raw.items()}
+    prim = x[estimator]
+    x_arc, x_chord = x["arc"], x["chord"]
+
+    def _gap(a: Optional[float], b: Optional[float]) -> Optional[float]:
+        """(a − b)/b [%]。どちらか欠けていれば None。"""
+        return 100.0 * (a - b) / b if a is not None and b not in (None, 0.0) else None
+
+    se = (sfobs.weighted_se([sel[i] for i in ids], [w[i] for i in ids])
+          if full else None)
 
     return RunValue(
         run_id=tbl.run_id, estimator=estimator, full_coverage=full,
         x_hat_run=prim, x_hat_run_arc=x_arc, x_hat_run_chord=x_chord,
-        arc_chord_gap=gap, x_hat_run_se_sections=se,
+        x_hat_run_regress_arc=x["regress_arc"], x_hat_run_regress=x["regress"],
+        x_hat_run_regress_arc_raw=x_raw["regress_arc"],
+        x_hat_run_regress_raw=x_raw["regress"],
+        arc_chord_gap=_gap(x_arc, x_chord),
+        # 分子の流儀の差 (構成ドリフトの検出器)。ルート固有の値になるので、
+        # **ベースラインで記録しておけば構成変化の検出に使える** (doc §18.2)。
+        regress_gap=_gap(x["regress"], x["regress_arc"]),
+        # 端点からの動き = **推定量を替えたことによる動き**。Phase A の想定は
+        # SW +0.012% / NE −0.007% (doc §18.2)。
+        # **δ 未補正どうしで比べる。** 端点列には δ が当たっていないので、補正後の
+        # 回帰と突き合わせると δ のぶん (SW で +0.018%) が混ざり、推定量の効果を
+        # 測れなくなる。δ 自体の動きは `delta_qc.x_hat_run_shift_pct` が持っている。
+        endpoint_gap=_gap(x_raw["regress_arc"], x_arc),
+        x_hat_run_se_sections=se,
         n_eff_sections=sfobs.n_eff_weights([w[i] for i in ids]),
         sections_used=used, sections_missing=missing,
         weights={i: w[i] for i in ids},
-        x_hat_by_section={i: {"arc": arc[i], "chord": chord[i]}[estimator]
-                          for i in ids})
+        x_hat_by_section={i: sel[i] for i in ids})
 
 
 # ---------------------------------------------------------------------------
-# δ 補正の QC (実装 #4)。**観測量でも採否でもない**
+# δ 補正の QC (実装 #4 -> Phase A で役が変わった)
 # ---------------------------------------------------------------------------
-# doc §10.3 #4 / §7 / §12.4。`x_hat_run` は動かさず、「δ を入れたらどれだけ動くか」
-# だけを併記する。守る条件は 3 つ:
+# **Phase A より前**: δ は QC でしかなく、この関数は「δ を入れたらどれだけ動くか」を
+# 併記するだけだった (`x_hat_run` も採否も fingerprint も動かさない)。
 #
-#   1. `x_hat_run` / `x_hat_by_section` を上書きしない (別キーに出す)
-#   2. P2 の採否に効かせない (`P2_GATES` に `dv_over_D` を足さない)
-#   3. `config_fingerprint` の材料にしない (fatal 材料は sections.yaml と
-#      AggregationParams だけ。δ はどちらでもないので digest は動かない)
+# **Phase A 以降**: δ は Stage 1 で観測量そのものに当たっている
+# (`x_hat_regress_arc` / `x_hat_regress`。`sfagg.observable` の「δ 補正」節)。
+# したがってこの QC の役は 2 つに変わった:
 #
-# δ を渡さなくても **感度** (δ 1 ms あたりの x̂ のずれ [%]) は出る。δ の相対確度が
-# そのまま採用区間数に効く (§12.4: ±10% で実効長 135 -> 250 m、±40% で SW 全滅) ので、
-# δ を決める前でも「この走行はどれだけ δ に敏感か」は読めたほうがよい。
-DELTA_QC_NOTE = ("QC のみ。x_hat_run / 採否 / config_fingerprint には一切効かせない "
-                 "(観測量を書き換えると δ ひとつで走行間の比較可能性が壊れる)")
+#   1. **検算** — 未補正の `*_raw` 列に δ を当て直し、Stage 1 が書いた補正後の値を
+#      再現できることを確かめる (`reproduces_x_hat_run`)。δ の値と適用順序
+#      (区間ごとに当ててから長さ加重平均) を後から機械的に確認できる
+#   2. **感度** — δ 1 ms あたり x̂ が何 % 動くか。δ の相対確度がそのまま採用区間数に
+#      効く (§12.4: ±10% で実効長 135 -> 250 m、±40% で SW 全滅) ので、
+#      「この走行はどれだけ δ に敏感か」は引き続き読めたほうがよい
+#
+# **`x_hat_run` を上書きしない / P2 のゲートに `dv_over_D` を足さない**のは変わらない。
+# 観測量への適用は Stage 1 の仕事で、Stage 2 のこの関数は読むだけ。一方
+# **`config_fingerprint` は動く** — δ は `AggregationParams.delta_ms` になったので
+# fatal 材料に入った。δ が違う走行は自動的に別グループになる (それが正しい挙動)。
+#
+# 端点推定量 (`arc` / `chord`) を選んだときは δ が当たっていないので、従来どおり
+# 「当てたらどうなるか」の what-if になる (`delta_applied_in_observable: false`)。
+DELTA_QC_NOTE = ("Stage 2 は読むだけ。δ の観測量への適用は Stage 1 "
+                 "(`x_hat_regress_*`)。ここは検算 (`reproduces_x_hat_run`) と "
+                 "感度の併記で、x_hat_run も P2 の採否も動かさない。"
+                 "ただし δ は config_fingerprint の fatal 材料に入る")
+
+# 推定量ごとの「δ 未補正」列。端点 (`arc` / `chord`) には δ を当てていないので、
+# 補正前 = その列自身。回帰は Stage 1 で補正済みなので `*_raw` を見る。
+_ESTIMATOR_RAW_COLUMN = {"regress_arc": "x_hat_regress_arc_raw", "arc": "x_hat_arc",
+                         "chord": "x_hat_chord", "regress": "x_hat_regress_raw"}
+_DELTA_APPLIED_ESTIMATORS = ("regress_arc", "regress")
 
 
 def delta_qc(tbl: PassTable, ss: sfsec.SectionSet, rv: RunValue,
@@ -580,13 +738,29 @@ def delta_qc(tbl: PassTable, ss: sfsec.SectionSet, rv: RunValue,
                 "reason": ("passes.csv に dv_over_D 列が無い (実装 #4 より前の "
                            "sf_extract_run.py で作られた)。再抽出すれば出る")}
 
-    x = {i: float(tbl[i].get(_ESTIMATOR_COLUMN[rv.estimator], float("nan")))
-         for i in ids}
+    # **補正前の列**から出発する (Phase A)。回帰推定量は Stage 1 で既に δ が
+    # 当たっているので、補正後の列を使うと δ が二重に乗る。
+    raw_col = _ESTIMATOR_RAW_COLUMN[rv.estimator]
+    x = {i: float(tbl[i].get(raw_col, float("nan"))) for i in ids}
+    # Stage 1 が実際に δ を当てたかは **passes.csv 自身に書いてある** (`delta_ms_applied`)。
+    # 構成 (`delta_ms`) から推測しない —— 推測すると「構成に δ を足したが再抽出して
+    # いない passes.csv」を当たっているものとして扱ってしまい、検算が素通りする。
+    applied_ms = [float(tbl[i].get("delta_ms_applied", float("nan"))) for i in ids]
+    applied = (rv.estimator in _DELTA_APPLIED_ESTIMATORS
+               and all(np.isfinite(x[i]) for i in ids)
+               and all(np.isfinite(m) for m in applied_ms))
     dvd_w = sfobs.weighted_mean([dvd[i] for i in have], [w[i] for i in have])
     out = {
         "note": DELTA_QC_NOTE,
         "available": True,
         "estimator": rv.estimator,
+        # Stage 1 で観測量に δ が当たっているか。True なら以下は **検算**、
+        # False なら「当てたらどうなるか」の what-if。
+        "delta_applied_in_observable": applied,
+        "raw_column": raw_col,
+        # passes.csv に記録された δ [ms]。構成の delta_ms と食い違っていたら
+        # 「再抽出していない passes.csv」なので、検算は失敗する側に倒れる。
+        "delta_ms_in_passes": _jsonable(applied_ms[0] if applied else None),
         "n_sections_with_dv": len(have),
         "dv_over_D_by_section": _jsonable({i: dvd[i] for i in ids}),
         "dv_over_D_weighted_mean": _jsonable(dvd_w),
@@ -601,21 +775,35 @@ def delta_qc(tbl: PassTable, ss: sfsec.SectionSet, rv: RunValue,
     if delta_s is None:
         return out
 
+    # **区間ごとに当ててから長さ加重平均**する (逆順だと区間ごとの Δv/D の違いが
+    # 潰れる)。Stage 1 の `compute_pass` と同じ順序なので、`applied` のときは
+    # `x_hat_run_corrected` が `x_hat_run` を再現する。
     corr = {i: sfobs.delta_correct(x[i], dvd[i], delta_s) for i in have}
     full = all(np.isfinite(corr.get(i, float("nan"))) for i in ids)
+    x_raw = (sfobs.weighted_mean([x[i] for i in ids], [w[i] for i in ids])
+             if all(np.isfinite(x[i]) for i in ids) else None)
     x_corr = (sfobs.weighted_mean([corr[i] for i in ids], [w[i] for i in ids])
               if full else None)
+    # 検算の許容差。passes.csv は 12 桁丸めで書かれるので、そこから読み戻した値で
+    # 組み立て直した平均は Stage 1 の値と厳密一致しない。x̂ ~ 1 なので 1e-11 で足りる。
+    repro = (x_corr is not None and rv.x_hat_run is not None
+             and abs(x_corr - rv.x_hat_run) < 1e-11) if applied else None
     out.update({
         "delta_s": float(delta_s),
         "delta_note": sfobs.DELTA_UNKNOWN_NOTE,
         "bias_pct_by_section": _jsonable(
             {i: 100.0 * sfobs.delta_bias_frac(dvd[i], delta_s) for i in have}),
         "x_hat_corrected_by_section": _jsonable(corr),
+        "x_hat_run_raw": _jsonable(x_raw),
         "x_hat_run_corrected": _jsonable(x_corr),
+        # **検算**: Stage 1 が書いた x_hat_run を `*_raw` + δ から再現できるか。
+        # `delta_applied_in_observable` が False のときは None (再現する相手が無い)。
+        "reproduces_x_hat_run": repro,
         # 補正で x̂_run がどちらへどれだけ動くか [%]。デッドバンド (0.02%) と比べる量。
+        # **補正前からの動き**なので、`applied` でもゼロにならない。
         "x_hat_run_shift_pct": _jsonable(
-            100.0 * (x_corr - rv.x_hat_run) / rv.x_hat_run
-            if x_corr is not None and rv.x_hat_run else None),
+            100.0 * (x_corr - x_raw) / x_raw
+            if x_corr is not None and x_raw else None),
     })
     return out
 
@@ -764,7 +952,7 @@ def stage1_consistency(tbl: PassTable, ss: sfsec.SectionSet,
 
 def aggregate_run(tbl: PassTable, ss: sfsec.SectionSet,
                   params: Optional[sfsec.AggregationParams] = None,
-                  estimator: str = "arc",
+                  estimator: str = DEFAULT_ESTIMATOR,
                   meta: Optional[dict] = None,
                   meta_path=None,
                   overrides: Optional[Sequence[tuple]] = None,
@@ -774,9 +962,25 @@ def aggregate_run(tbl: PassTable, ss: sfsec.SectionSet,
     例外を投げるのは「構成が食い違っていて集計に意味が無い」場合だけ
     (`check_against_sections`)。**P2 の棄却は例外ではない** — 正常な結果として
     `p2_verdict: false` を返す (設計 V8①: 「エラーではなく正常な棄却」)。
+
+    `delta_s` [s] は QC の検算用。**省略すれば構成 (`params.delta_ms`) から取る** —
+    Phase A で δ は構成の属性になったので、これが唯一の正しい出どころ。明示的に
+    渡した値が構成と食い違っていたら例外にする (検算が検算にならないため)。
     """
     params = params or ss.aggregation
     check_against_sections(tbl, ss)
+    # **passes.csv 自身と突き合わせる。** fingerprint は構成しか見ていないので、
+    # 「δ 補正済みの passes.csv を δ 無しの構成で集計する」事故はここでしか止まらない。
+    check_delta_against_config(tbl, params)
+
+    cfg_delta_s = None if params.delta_ms is None else float(params.delta_ms) * 1e-3
+    if delta_s is None:
+        delta_s = cfg_delta_s
+    elif cfg_delta_s is not None and abs(delta_s - cfg_delta_s) > 1e-12:
+        raise AggregateError(
+            "δ の食い違い: 引数と構成 (sections.yaml の meta.aggregation.delta_ms) が違う\n"
+            f"  引数: {delta_s * 1e3:.4f} ms / 構成: {cfg_delta_s * 1e3:.4f} ms\n"
+            "  δ は Stage 1 で観測量に当たっている。別の値で検算しても意味が無い")
 
     p2 = p2_verdict(tbl, params)
     rv = run_value(tbl, ss, estimator=estimator)
@@ -820,8 +1024,9 @@ def aggregate_run(tbl: PassTable, ss: sfsec.SectionSet,
         "imu_gap_max_over_sections": _jsonable(p2.extreme("imu_gap_max_s")),
         "arc_chord_pct_max_over_sections": _jsonable(
             p2.extreme("arc_chord_pct")),
-        # 実装 #4。**QC。** x_hat_run にも p2_verdict にも config_fingerprint にも
-        # 効かない (delta_s は AggregationParams ではないので fatal 材料に入らない)。
+        # 実装 #4 -> Phase A。**Stage 2 は読むだけ。** δ の観測量への適用は Stage 1 で、
+        # ここは検算と感度の併記 (`delta_qc` の節)。x_hat_run も p2_verdict も
+        # ここでは動かない。一方 config_fingerprint は `delta_ms` 経由で動く。
         "delta_qc": delta_qc(tbl, ss, rv, delta_s),
         # --- 構成の同一性 (#7 が fingerprint にする材料) ---
         "sections_all": list(ss.ids),

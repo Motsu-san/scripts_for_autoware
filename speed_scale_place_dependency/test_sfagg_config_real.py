@@ -39,13 +39,24 @@ from sfagg import config as sfcfg  # noqa: E402
 from sfagg import environment as sfenv  # noqa: E402
 from sfagg import sections as sfsec  # noqa: E402
 
-# 確定 9 区間 / 1,335 m + `DEFAULT_AGGREGATION` での digest。実測 (2026-09-08)。
+# 確定 9 区間 / 1,335 m + `DEFAULT_AGGREGATION` での digest。
 #
 # **この値が動いたら、動かした理由を必ず書き残すこと。** 台帳 (#9) の
 # `x̂_base` 区間はこの digest ごとに切れるので、黙って動かすと過去の走行と
 # 平均できなくなる。
+#
+# 履歴:
+#   2026-09-08  64d7906266daad8b...  実装 #7 の初回実測
+#   2026-09-11  7d6efbad6de21f47...  **Phase A。意図的に割った。**
+#       `AggregationParams` に `delta_ms` を足したため。`fatal_materials()` は
+#       dataclass の全フィールドを材料にするので、値が None のままでもキーが
+#       増えた時点で digest が動く。δ を観測量に昇格させる以上、δ が違う走行を
+#       同じ母集団として平均できてはいけない —— これは**そのための break**。
+#       計画書 `docs/localization/phase_A/phase_a_observable_promotion_plan.md` §2.5。
+#       この digest より前の passes.csv は `x_hat_regress_arc` 列が無いので、
+#       `REQUIRED_COLUMNS` 側でも弾かれる (二重の歯止め)。
 EXPECTED_FATAL_DIGEST = \
-    "64d7906266daad8b19eb8b39345683d645f1b505c91af2bfe4cb15048f6ddf71"
+    "7d6efbad6de21f478dd7bcaeba5f980c700058e4f79063208af5161b21178c2d"
 EXPECTED_GEOMETRY_SHA = \
     "e5065566a5773a5468010c1f9230ae0bb48427dcd9f8dd6a59eea9a4f9f5602d"
 EXPECTED_WEIGHTS_SHA = \

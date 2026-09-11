@@ -925,17 +925,48 @@ def fingerprint_of(run: Mapping) -> Optional[str]:
     return fp.digest if fp else None
 
 
+UNKNOWN = "(unknown)"
+
+
+def group_key(r: Mapping) -> str:
+    """`"<config_fingerprint>@<estimator>"`。**グループ分けの鍵はこの組。**
+
+    `estimator` を混ぜる理由 —— `sfagg.aggregate` の `ESTIMATORS` の注記のとおり、
+    **`estimator` は意図的に `config_fingerprint` の材料に入れていない**
+    (Stage 1 が全推定量を計算するので、入れると Stage 1 と Stage 2 の digest が
+    原理的に一致しなくなる)。その代わりに「Stage 3 は `(config_fingerprint,
+    estimator)` の組でグループ分けすること」が設計の約束で、**この関数がその約束**。
+
+    digest だけで束ねると、同じ `runs/` に貯まった `--estimator arc` の run.json と
+    既定 (`regress_arc`) の run.json が 1 グループになり、**観測量が違う x̂_run
+    (端点比で 0.01〜0.02% 違う) が黙って一緒に平均される。**
+    """
+    return f"{fingerprint_of(r) or UNKNOWN}@{r.get('estimator') or UNKNOWN}"
+
+
+def split_group_key(key: str) -> tuple[str, str]:
+    """`group_key()` の逆。`(digest, estimator)`。"""
+    digest, _, est = str(key).rpartition("@")
+    return (digest or UNKNOWN), (est or UNKNOWN)
+
+
+def describe_group_key(key: str, n: int = 16) -> str:
+    """表示用。`"d76a3af379dbc358... / regress_arc"`。"""
+    digest, est = split_group_key(key)
+    return f"{short(digest, n)}... / {est}"
+
+
 def group_runs(runs: Iterable[Mapping]) -> dict[str, list[str]]:
-    """`{digest: [run_id, ...]}`。**digest が 2 つ以上あれば混ぜてはいけない。**
+    """`{group_key: [run_id, ...]}`。**鍵が 2 つ以上あれば混ぜてはいけない。**
 
     設計 §構成の同一性チェック: 「Stage 3 は `config_fingerprint` の異なる走行を
     黙って混ぜない。混ぜるには `--allow-mixed-config` を明示し、その事実が
     レポートと台帳の両方に残る」。この関数はその判断材料だけを作る。
+    鍵は `config_fingerprint` **と `estimator` の組**（→ `group_key()`）。
     """
     out: dict[str, list[str]] = {}
     for r in runs:
-        key = fingerprint_of(r) or "(unknown)"
-        out.setdefault(key, []).append(str(r.get("run_id") or ""))
+        out.setdefault(group_key(r), []).append(str(r.get("run_id") or ""))
     return out
 
 
@@ -948,21 +979,32 @@ def explain_groups(runs: Sequence[Mapping]) -> list[str]:
     groups = group_runs(runs)
     if len(groups) <= 1:
         return []
-    by_digest: dict[str, ConfigFingerprint] = {}
+    by_key: dict[str, ConfigFingerprint] = {}
     for r in runs:
-        d = fingerprint_of(r) or "(unknown)"
         fp = from_payload(r.get("config"))
         if fp is not None:
-            by_digest.setdefault(d, fp)
+            by_key.setdefault(group_key(r), fp)
     keys = list(groups)
-    base = by_digest.get(keys[0])
+    base_key = keys[0]
+    base = by_key.get(base_key)
+    base_est = split_group_key(base_key)[1]
     out = []
     for k in keys[1:]:
-        fp = by_digest.get(k)
+        label = describe_group_key(k)
+        digest, est = split_group_key(k)
+        # **推定量だけで割れている場合は digest の比較が空になる。** それを
+        # 「差分を説明できない」と報告すると原因を見失うので、先に名指しする。
+        if est != base_est:
+            out.append(f"{label}: 観測量 (estimator) が違う: "
+                       f"{base_est} -> {est}。x̂_run は推定量ごとに別の量なので、"
+                       f"同じ母集団として平均できない")
+            if digest == split_group_key(base_key)[0]:
+                continue
+        fp = by_key.get(k)
         if base is None or fp is None:
-            out.append(f"{short(k)}...: 材料が無いので差分を説明できない")
+            out.append(f"{label}: 材料が無いので差分を説明できない")
             continue
-        out.extend(f"{short(k)}... {line}" for line in base.compare(fp).describe())
+        out.extend(f"{label} {line}" for line in base.compare(fp).describe())
     return out
 
 

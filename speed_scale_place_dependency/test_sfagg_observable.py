@@ -94,9 +94,11 @@ def straight_signals(sf: float = 0.9959749935162547, v_pose: float = 10.0,
 
 
 def one(sec, sig, params=None, obs=None) -> sfobs.PassObservable:
+    # `params` は **窓の確定と δ の両方**に要る (Phase A で δ が観測量に入った)。
     params = params or sfsec.AggregationParams()
     w = sfsec.extract_pass(sec, sig.t_pose_ns, sig.xy, params)
-    return sfobs.compute_pass(sec, w, sig, obs, run_id="synth", weight=1.0)
+    return sfobs.compute_pass(sec, w, sig, obs, run_id="synth", weight=1.0,
+                              params=params)
 
 
 # ---------------------------------------------------------------------------
@@ -145,10 +147,29 @@ def test_known_sf() -> None:
     # 19.9 s の窓では 256/19.9e9 = 1.3e-8 の相対誤差にあたる。**0.02% 目標の 4 桁下**
     # なので実害は無いが、隠さずここで境界として押さえる (下記「実装 #3 の残件」)。
     quant = 256e-9 / o["duration_s"]
-    check("x̂ が注入した SF を 1e-7 で回収", abs(o["x_hat_arc"] - sf) < 1e-7,
+    check("x̂ (端点) が注入した SF を 1e-7 で回収", abs(o["x_hat_arc"] - sf) < 1e-7,
           f"{o['x_hat_arc']:.12f} vs {sf:.12f}")
     check("回収誤差が窓端の 256 ns 量子化で説明できる", abs(o["x_hat_arc"] - sf) <= 2 * quant,
           f"誤差 {abs(o['x_hat_arc'] - sf):.2e} / 量子化由来 {quant:.2e}")
+    # **主の観測量 (Phase A)。許容差は端点とは別の誤差モデルで決まる。**
+    # 回帰は境界補間した端点を使わず、pose の生 stamp (int64) と台形則だけで決まるので、
+    # 上の 256 ns 量子化は効かない。残るのは lstsq を通る float64 の丸めだけで、
+    # 条件数 (切片つき・スパン 199 m) を掛けても 1e-13 の水準。**旧 1e-7 は流用しない。**
+    check("x̂ (回帰) が注入した SF を 1e-13 で回収 —— 端点より 5 桁良い",
+          abs(o["x_hat_regress_arc"] - sf) < 1e-13,
+          f"{o['x_hat_regress_arc']:.15f} (誤差 {abs(o['x_hat_regress_arc'] - sf):.1e} "
+          f"vs 端点 {abs(o['x_hat_arc'] - sf):.1e})")
+    check("回帰は端点補間を使わないので 256 ns 量子化が効かない",
+          abs(o["x_hat_regress_arc"] - sf) < quant / 100.0,
+          f"誤差 {abs(o['x_hat_regress_arc'] - sf):.1e} << 量子化 {quant:.1e}")
+    check("直線なので投影分子でも同じ値",
+          abs(o["x_hat_regress"] - o["x_hat_regress_arc"]) < 1e-13
+          and abs(o["regress_gap_pct"]) < 1e-11, f"{o['regress_gap_pct']:+.3e}%")
+    check("回帰に入った pose 本数 = 窓内 pose 本数",
+          o["regress_n_poses"] == o["n_poses"], f"{o['regress_n_poses']} / {o['n_poses']}")
+    check("等速直線なら切片も残差もほぼ 0",
+          abs(o["regress_intercept_m"]) < 1e-9 and o["regress_resid_rms_m"] < 1e-9,
+          f"切片 {o['regress_intercept_m']:.2e} m / 残差 {o['regress_resid_rms_m']:.2e} m")
     check("窓長が理論値 19.9 s から 512 ns 以内",
           abs(o["duration_s"] - 19.9) < 512e-9, f"ずれ {o['duration_s'] - 19.9:.3e} s")
     check("直線なので弧長 = 弦長", abs(o["arc_chord_pct"]) < 1e-9,
@@ -163,6 +184,92 @@ def test_known_sf() -> None:
 
     o2 = one(sec, straight_signals(sf=sf, env=1))
     check("env が 1 なら env_all_zero=False", o2["env_all_zero"] is False, o2["env_hist"])
+
+
+# ---------------------------------------------------------------------------
+# 2b. 回帰推定量そのもの (Phase A)
+# ---------------------------------------------------------------------------
+def test_regress_estimator() -> None:
+    """**なぜ端点から乗り換えたのか**が本題 (doc §16 / §18.1)。
+
+    端点推定量は窓内に pose が何本あっても両端 2 本でしか決まっていないので、
+    窓端の縦オフセット差 Δe が丸ごと x̂ に乗る (σ ~ k_end/(D√S))。窓内の全 pose で
+    回帰すると k_end が 3.55〜3.75 cm -> 2.30〜2.70 cm に下がる。
+    **1.5 倍で頭打ち**なのは自己相関ではなく共線性 —— e(s) のうち s に線形な成分は
+    「x が違う」ことと区別できずフィットに吸収される。だから GLS も頑健回帰も勝たない。
+    """
+    print("\n[2b] 回帰推定量 (Phase A の利得そのもの)")
+    sf = 0.9959749935162547
+    sec = straight_section()
+
+    # (a) pose ノイズを入れて散らばりを比べる。**これが乗り換えの理由**。
+    rs = np.random.RandomState(20260911)
+    ea, er = [], []
+    for _ in range(80):
+        sig = straight_signals(sf=sf)
+        sig.xy[:, 0] += rs.normal(0.0, 0.03, len(sig.xy))   # 縦 3 cm
+        sig.xy[:, 1] += rs.normal(0.0, 0.03, len(sig.xy))   # 横 3 cm
+        o = one(sec, sig)
+        ea.append(o["x_hat_arc"]); er.append(o["x_hat_regress_arc"])
+    ea, er = np.array(ea), np.array(er)
+    sa, sr = float(ea.std(ddof=1)), float(er.std(ddof=1))
+    check("回帰のほうが散らばりが小さい", sr < sa,
+          f"端点 {100 * sa:.4f}% -> 回帰 {100 * sr:.4f}%")
+    # 実測の k_end 比 (3.55〜3.75 -> 2.30〜2.70 cm) は 1.3〜1.6 倍。合成でも同じ幅に
+    # 入ること。**2 倍を超えたら疑う** —— 共線性の頭打ちを超えており、合成データの
+    # ほうが実走行より素直すぎる (= この検出器が実態を測っていない) 印。
+    check("改善は 1.3〜1.6 倍 (共線性で頭打ち。doc §18.3)",
+          1.3 <= sa / sr <= 1.6, f"{sa / sr:.2f} 倍")
+    # 弧長膨張は**分子の流儀**の話で、推定量の話ではない。両方に同じだけ乗る。
+    check("弧長膨張のバイアスは両方に同じだけ乗る (推定量では消えない)",
+          abs((ea.mean() - er.mean()) / sf) < 0.1 * abs((ea.mean() - sf) / sf)
+          and ea.mean() > sf,
+          f"端点 {100 * (ea.mean() - sf) / sf:+.4f}% / "
+          f"回帰 {100 * (er.mean() - sf) / sf:+.4f}%")
+
+    # (b) pose が足りない窓では推定しない (nan を出す。found は落とさない)
+    sparse = straight_signals(sf=sf, pose_hz=0.4)          # 19.9 s に 8 本
+    o = one(sec, sparse)
+    check("窓内 pose が min_poses (10) 未満なら回帰は nan",
+          o["regress_n_poses"] == 0 and math.isnan(o["x_hat_regress_arc"]),
+          f"n_poses={o['n_poses']} regress_n_poses={o['regress_n_poses']}")
+    check("端点推定量のほうは出る (2 本あれば決まるので)",
+          math.isfinite(o["x_hat_arc"]), f"{o['x_hat_arc']:.6f}")
+    # Stage 2 の `x_hat_finite` がこれを拾って区間を落とす。ここでは列の性質だけ見る。
+    check("min_poses は定数として公開されている",
+          sfobs.DEFAULT_MIN_REGRESS_POSES == 10)
+
+    # (c) 車輪速の 2 通重複 (実質 50 Hz) でも動かない —— 回帰は pose ごとに
+    #     `integrate_velocity` を呼ぶので、**台形則の重複 stamp 耐性**がそのまま要る
+    #     (計画書 §2.7-4)。
+    a = one(sec, straight_signals(sf=sf))
+    b = one(sec, straight_signals(sf=sf, duplicate_velocity=True))
+    check("2 通重複でも回帰の x̂ が 1e-12 以内で一致",
+          abs(a["x_hat_regress_arc"] - b["x_hat_regress_arc"]) < 1e-12,
+          f"{a['x_hat_regress_arc']:.12f} vs {b['x_hat_regress_arc']:.12f}")
+
+    # (d) 分子の流儀の差 `regress` − `regress_arc` が **構成ドリフトの検出器** として
+    #     使えること (計画書 §2.3 / §7-4)。投影分子は横方向の動きを落とすので、
+    #     経路が横に動いた量に応じて必ず小さく出る。
+    #
+    #     **どちらの分子が物理的に正しいかは、この合成データでは判定できない。**
+    #     ここの車輪速は直線経路から作っていて「蛇行したぶん車輪が余計に回る」を
+    #     再現していないので、真値に近いのは構造的に投影分子のほうになる。
+    #     arc を採る根拠 (車輪は実経路を回す) は物理の議論で、実測のバイアスは
+    #     doc §18.2 (arc +0.017% / proj −0.026%)。ここで見るのは**検出器としての
+    #     応答**だけ —— 素通しで出てくること、振幅に単調に効くこと。
+    def swerve_gap(amp: float) -> float:
+        sig = straight_signals(sf=sf)
+        n = len(sig.xy)
+        sig.xy[:, 1] += amp * np.sin(2 * np.pi * np.arange(n) / 12.0)
+        return one(sec, sig)["regress_gap_pct"]
+
+    g0, g1, g2 = swerve_gap(0.0), swerve_gap(0.25), swerve_gap(0.50)
+    check("直線なら検出器はゼロ", abs(g0) < 1e-11, f"{g0:+.3e}%")
+    check("横に動くと投影分子が小さく出る (gap < 0)", g1 < 0 and g2 < 0,
+          f"±25 cm {g1:+.4f}% / ±50 cm {g2:+.4f}%")
+    check("振幅を倍にすると gap は単調に大きくなる (検出器として使える)",
+          g2 < g1, f"{g1:+.4f}% -> {g2:+.4f}%")
 
 
 # ---------------------------------------------------------------------------
@@ -218,8 +325,13 @@ def test_v5_clamp() -> None:
           f"{o['lat_range_m']:.3f} m")
     check("block 基準では合流部が入って桁で変わる", o["lat_range_block_m"] > 5.0,
           f"{o['lat_range_block_m']:.3f} m")
-    check("x̂ は合流部に汚されない (窓の外なので)",
+    check("x̂ (端点) は合流部に汚されない (窓の外なので)",
           abs(o["x_hat_arc"] - 0.9959749935162547) < 1e-7, f"{o['x_hat_arc']:.9f}")
+    # 回帰は窓内の pose だけを使うので、合流部が窓の外なら**同じく効かない**。
+    # ここが動いたら「回帰が窓の外の pose を拾っている」= 窓の切り方を壊した印。
+    check("x̂ (回帰) も合流部に汚されない",
+          abs(o["x_hat_regress_arc"] - 0.9959749935162547) < 1e-13,
+          f"{o['x_hat_regress_arc']:.12f}")
 
 
 # ---------------------------------------------------------------------------
@@ -414,10 +526,17 @@ def ramp_signals(sf: float, v0: float = 12.0, a: float = 0.1, delta_s: float = 0
 
 
 # ---------------------------------------------------------------------------
-# 12. Δv/D と δ 補正 (実装 #2 の passes.csv 移植 / 実装 #4)
+# 12. Δv/D と δ 補正 — **Phase A で観測量に昇格した**
 # ---------------------------------------------------------------------------
 def test_delta_columns() -> None:
-    print("\n[12] Δv/D と δ 補正")
+    """実装 #4 では「δ は QC であって観測量ではない」ことを固定していた節。
+
+    Phase A で反転した (計画書 §2.1 / doc §17): δ は `AggregationParams.delta_ms` に
+    なり、Stage 1 が `x_hat_regress_arc` / `x_hat_regress` に**当てて書く**。
+    ここで押さえるのは 4 つ —— (1) δ を構成に置くと回帰列が動く、(2) 端点列は動かない、
+    (3) 未補正の値が `*_raw` に残る、(4) 当てた δ が `delta_ms_applied` に残る。
+    """
+    print("\n[12] Δv/D と δ 補正 (Phase A で観測量に昇格)")
     sf = 0.9959749935162547
     sec = straight_section()
 
@@ -426,10 +545,17 @@ def test_delta_columns() -> None:
     check("v_entry / v_exit / dv / dv_over_D が passes.csv の列にある",
           all(c in sfobs.PASSES_COLUMNS
               for c in ("v_entry", "v_exit", "dv", "dv_over_D")))
+    check("Phase A の列が passes.csv にある",
+          all(c in sfobs.PASSES_COLUMNS
+              for c in ("x_hat_regress_arc", "x_hat_regress", "x_hat_regress_arc_raw",
+                        "x_hat_regress_raw", "regress_gap_pct", "delta_ms_applied")))
     check("等速では dv ~= 0", abs(o["dv"]) < 1e-9, f"{o['dv']:.3e}")
     check("等速では δ 補正が恒等写像",
           abs(sfobs.delta_correct(o["x_hat_arc"], o["dv_over_D"], 0.0459)
               - o["x_hat_arc"]) < 1e-12)
+    check("δ を構成に置いていなければ補正後 = 補正前",
+          o["x_hat_regress_arc"] == o["x_hat_regress_arc_raw"]
+          and math.isnan(o["delta_ms_applied"]))
 
     # (b) 減速 + δ 遅れ。x̂ がずれ、補正で真の sf に戻ること
     delta = 0.5      # 実測の 46 ms より大きくして、丸めではなく機構であることを見せる
@@ -449,6 +575,34 @@ def test_delta_columns() -> None:
     check("δ 補正で真の sf に戻る", corr_err < 1e-4 and corr_err < raw_err / 20,
           f"補正後 {corr:.6f} (残差 {100 * corr_err:.5f}%)")
     check("符号: δ>0 かつ減速なら x̂ は sf より小さく出る", o["x_hat_arc"] < sf)
+
+    # (b2) **昇格そのもの** — 同じ信号を δ 入りの構成で通すと観測量が動く
+    params = sfsec.AggregationParams(delta_ms=delta * 1e3)
+    od = one(sec, sig, params=params)
+    check("**反転**: δ を構成に置くと回帰列が動く",
+          od["x_hat_regress_arc"] != od["x_hat_regress_arc_raw"],
+          f"{od['x_hat_regress_arc_raw']:.9f} -> {od['x_hat_regress_arc']:.9f}")
+    check("補正後は真の sf に寄る",
+          abs(od["x_hat_regress_arc"] - sf) < abs(od["x_hat_regress_arc_raw"] - sf) / 20,
+          f"残差 {100 * abs(od['x_hat_regress_arc'] - sf) / sf:.5f}%")
+    check("**据え置き**: 端点列 (`x_hat_arc` / `x_hat_chord`) には当たらない",
+          od["x_hat_arc"] == o["x_hat_arc"] and od["x_hat_chord"] == o["x_hat_chord"])
+    check("未補正の値が `*_raw` に残る (δ を後から検算できる)",
+          od["x_hat_regress_arc_raw"] == o["x_hat_regress_arc"]
+          and od["x_hat_regress_raw"] == o["x_hat_regress"])
+    check("当てた δ が `delta_ms_applied` に残る",
+          od["delta_ms_applied"] == delta * 1e3, f"{od['delta_ms_applied']} ms")
+    check("`*_raw` + δ で補正後を再現できる",
+          abs(sfobs.delta_correct(od["x_hat_regress_arc_raw"], od["dv_over_D"], delta)
+              - od["x_hat_regress_arc"]) < 1e-15)
+    check("投影分子にも同じ δ が当たる",
+          abs(sfobs.delta_correct(od["x_hat_regress_raw"], od["dv_over_D"], delta)
+              - od["x_hat_regress"]) < 1e-15)
+    # δ は **推定量に依らず後段で当たる** (計画書 §2.6)。同じ Δv/D なので、
+    # 2 つの回帰列の相対差 (= 構成ドリフトの検出器) は δ で動かない。
+    check("δ は検出器 `regress_gap_pct` を動かさない (後段で当たるため)",
+          abs(od["regress_gap_pct"] - o["regress_gap_pct"]) < 1e-9,
+          f"{o['regress_gap_pct']:+.6f}% -> {od['regress_gap_pct']:+.6f}%")
 
     # (c) 感度は δ 1 ms あたりの [%]
     s1ms = sfobs.delta_sensitivity_pct_per_ms(o["dv_over_D"])
@@ -471,6 +625,7 @@ def main() -> int:
     try:
         test_integrate_velocity()
         test_known_sf()
+        test_regress_estimator()
         test_duplicate_velocity()
         test_a_long()
         test_v5_clamp()

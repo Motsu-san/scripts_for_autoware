@@ -368,6 +368,23 @@ def test_aggregation_params() -> None:
           "max_gap_samples" not in d.as_meta()
           and "max_gap_samples" in sfsec.AggregationParams(max_gap_samples=5).as_meta())
 
+    # --- δ (Phase A) -----------------------------------------------------
+    # 既定値を置かない (測ってから yaml に書く量)。置いてある状態で走り出すと
+    # 「測っていない δ が観測量に当たっている」ことに気づけない。
+    check("δ の既定は None (既定値を置かない)", d.delta_ms is None)
+    check("δ が未設定なら as_meta に出ない (既存 yaml と差分が出ない)",
+          "delta_ms" not in d.as_meta())
+    dd = sfsec.AggregationParams(delta_ms=45.9)
+    check("δ を設定した構成の yaml にだけ現れる",
+          dd.as_meta().get("delta_ms") == 45.9)
+    check("δ も meta 往復する",
+          sfsec.AggregationParams.from_meta({"aggregation": dd.as_meta()}) == dd)
+    check("diff が δ の違いを拾う",
+          dd.diff(d) == [("delta_ms", 45.9, None)], str(dd.diff(d)))
+    # **δ は窓側 (fatal)。** 食い違ったら再抽出しかない (x̂ の値そのものが違うため)。
+    check("δ は WINDOW_KEYS (fatal) で、GATE_KEYS ではない",
+          "delta_ms" in sfsec.WINDOW_KEYS and "delta_ms" not in sfsec.GATE_KEYS)
+
 
 # ---------------------------------------------------------------------------
 # 7. 実装 #0 (rescore_sf_sections_arc.py) との窓の一致

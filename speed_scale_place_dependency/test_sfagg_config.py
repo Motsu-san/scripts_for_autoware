@@ -115,13 +115,28 @@ def test_fatal_materials(tmp: Path) -> None:
           str(sorted(set(sfcfg.FATAL_KEYS) ^ set(base))))
 
     # 設計 §構成の同一性チェックの `meta.aggregation`。`as_meta()` の疎な形ではなく
-    # 15 キー全部 (実装 #6 残件 2「欠測ゲート 3 本も材料に入れること」)。
-    check("aggregation は 15 キー全部",
+    # 全 17 キー (実装 #6 残件 2「欠測ゲート 3 本も材料に入れること」+ Phase A の δ)。
+    # **キー数を直書きしない** —— `AggregationParams` にフィールドを足したら材料も
+    # 増えるのが仕様で、数を固定するとその仕様ではなく数を守ることになる。
+    check("aggregation は AggregationParams の全フィールド",
           sorted(base["aggregation"])
-          == sorted(sfsec.AggregationParams.__dataclass_fields__))
+          == sorted(sfsec.AggregationParams.__dataclass_fields__),
+          f"{len(base['aggregation'])} キー")
     for k in ("max_pose_gap_s", "max_vel_gap_s", "max_imu_gap_s", "max_gap_samples"):
         check(f"aggregation に {k} が入る (as_meta() は既定だと落とす)",
               k in base["aggregation"])
+    # Phase A: δ は観測量に当たるので **fatal 材料に入っていなければならない**。
+    # ここが抜けると「δ が違う passes.csv」を黙って同じ母集団として平均できてしまう。
+    check("aggregation に delta_ms が入る (Phase A。δ は観測量の定義)",
+          "delta_ms" in base["aggregation"])
+    ss_delta = ta.synth_sectionset()
+    ss_delta.doc["meta"]["aggregation"] = dict(sfsec.DEFAULT_AGGREGATION, delta_ms=45.9)
+    check("δ を変えると digest が割れる",
+          fatal_digest(ss_delta) != fatal_digest(ss))
+    ss_delta2 = ta.synth_sectionset()
+    ss_delta2.doc["meta"]["aggregation"] = dict(sfsec.DEFAULT_AGGREGATION, delta_ms=44.0)
+    check("δ の値ごとに別 digest (同じ δ なら同じ)",
+          fatal_digest(ss_delta2) != fatal_digest(ss_delta))
 
     # ★これが #6 残件 2 の実質的な合格基準: 既定値を書いた yaml と書いていない
     #   yaml が同じ digest になること。疎な `as_meta()` をそのまま材料にすると割れる。
@@ -576,6 +591,7 @@ def test_groups(tmp: Path) -> None:
     meta["config"] = fp1.as_dict()
     meta["config_fingerprint"] = fp1.digest
 
+    p_passes = p
     a = sfagg2.aggregate_run(sfagg2.load_passes(p), ss, meta=meta)
     b = copy.deepcopy(a); b["run_id"] = "grpB"
     check("同じ構成の 2 走行は 1 グループ",
@@ -591,18 +607,46 @@ def test_groups(tmp: Path) -> None:
     check("割れた理由を名指しする",
           any("map_sha256" in x for x in lines), str(lines))
 
-    # estimator は fingerprint に入れていない (Stage 1 は両方を計算するので、
+    # estimator は fingerprint に入れていない (Stage 1 は 4 列とも計算するので、
     # 入れると Stage 1 / Stage 2 の digest が原理的に一致しなくなる)。
-    d = sfagg2.aggregate_run(sfagg2.load_passes(p), ss, meta=meta, estimator="chord")
-    check("estimator は fingerprint を動かさない",
-          d["config_fingerprint"] == a["config_fingerprint"])
-    check("代わりに run.json の estimator 列で区別する",
-          d["estimator"] == "chord" and a["estimator"] == "arc")
+    # **Phase A で観測量を差し替えても、この設計は維持した** —— fingerprint を割る役は
+    # `delta_ms` が担う。ここが通り続けることがその設計判断の担保。
+    for est in sfagg2.ESTIMATORS:
+        d = sfagg2.aggregate_run(sfagg2.load_passes(p), ss, meta=meta, estimator=est)
+        check(f"estimator={est} でも fingerprint は動かない",
+              d["config_fingerprint"] == a["config_fingerprint"])
+        check(f"代わりに run.json の estimator 列で区別する ({est})",
+              d["estimator"] == est)
+    check("既定の estimator は Phase A の主の観測量",
+          a["estimator"] == sfagg2.DEFAULT_ESTIMATOR == "regress_arc", a["estimator"])
 
     check("fingerprint_of は config ブロックからも復元する",
           sfcfg.fingerprint_of({"config": fp1.as_dict()}) == fp1.digest)
     check("材料が無い run.json は (unknown) グループ",
-          "(unknown)" in sfcfg.group_runs([{"run_id": "x"}]))
+          all(k == "(unknown)@(unknown)" for k in sfcfg.group_runs([{"run_id": "x"}])),
+          str(list(sfcfg.group_runs([{"run_id": "x"}]))))
+
+    # **estimator もグループ分けの鍵に入る**（`config.group_key` の注記）。
+    # `estimator` は意図的に fingerprint の材料に入れていないので、digest だけで
+    # 束ねると観測量の違う x̂_run が黙って一緒に平均される。
+    e = sfagg2.aggregate_run(sfagg2.load_passes(p_passes), ss, meta=meta, estimator="arc")
+    e["run_id"] = "grpE"
+    f = sfagg2.aggregate_run(sfagg2.load_passes(p_passes), ss, meta=meta,
+                             estimator="regress_arc")
+    f["run_id"] = "grpF"
+    check("digest は同じ (estimator は fingerprint を動かさない)",
+          e["config_fingerprint"] == f["config_fingerprint"])
+    check("**estimator が違えば別グループ**",
+          len(sfcfg.group_runs([e, f])) == 2 and sfcfg.mixed_config([e, f]),
+          str(list(sfcfg.group_runs([e, f]))))
+    check("鍵は (digest, estimator) の組",
+          sfcfg.split_group_key(sfcfg.group_key(e)) ==
+          (e["config_fingerprint"], "arc"))
+    lines = sfcfg.explain_groups([e, f])
+    check("推定量だけで割れたときは estimator を名指しする",
+          any("estimator" in x for x in lines), str(lines))
+    check("同じ estimator なら 1 グループのまま",
+          len(sfcfg.group_runs([e, dict(e, run_id="grpE2")])) == 1)
 
 
 # ---------------------------------------------------------------------------

@@ -5,9 +5,18 @@
 
     x_hat_s = D_arc(区間 s の通過) / ∫ v_wheel dt        (同一の時間窓 [t_entry, t_exit])
 
-    D_arc   = Σ |Δp|   境界補間した端点を含む pose 列の弧長     ← 主
+    D_arc   = Σ |Δp|   境界補間した端点を含む pose 列の弧長     ← 端点推定量
     D_chord = |p_exit − p_entry|                                ← 副 (一致性チェック / V2)
     D_wheel = ∫ v_wheel dt   台形則 + 両端の線形内挿
+
+**主の観測量は Phase A で回帰推定量に替わった** (doc §18.5 (1)):
+
+    x_hat_s = OLS(切片あり) で Σ|Δp| の累積を車輪積分距離に回帰した傾き / δ 補正済み
+            = 列 `x_hat_regress_arc`
+
+端点推定量 (`x_hat_arc`) は**値を変えずに残してある** —— 旧観測量との対比と、
+「窓の切り方を壊していない」ことの担保 (実 bag の V1 期待値がそのまま通ること) に使う。
+背景と根拠は「回帰推定量」節と「δ 補正」節のコメントに書いた。
 
 窓の確定 (ゲート -> 連続塊 -> s=eps / s=L-eps の線形補間) は `sfagg.sections` の仕事で、
 このモジュールは **確定した窓に対して量を作るだけ**。走行採否 (P2) は Stage 2 の仕事なので
@@ -237,6 +246,100 @@ def arc_length(pts: np.ndarray) -> float:
     return float(np.sum(np.linalg.norm(np.diff(p, axis=0), axis=1)))
 
 
+# ---------------------------------------------------------------------------
+# 回帰推定量 (Phase A で観測量に昇格)
+# ---------------------------------------------------------------------------
+# 端点推定量 x̂ = d_arc / d_wheel は、窓内に pose が 100 本以上あっても **両端 2 本でしか
+# 決まっていない**。窓端の縦オフセット差 Δe が丸ごと x̂ に乗るので、
+#
+#     x̂ = x_true · (1 + Δe/D),   σ(x̂) ≃ k_end/(D√S),  k_end = √2·σ_e
+#
+# という 1/D のノイズ（と、場所固定なら「窓くじ」というバイアス）になる (doc §16)。
+# 窓内の全 pose で回帰すると k_end が 3.55〜3.75 cm -> 2.30〜2.70 cm に下がり、
+# 群レベルの σ_run は SW 0.0526 -> 0.0292% / NE 0.0638 -> 0.0325%、窓位置掃引の 11 窓位置で
+# `runs_needed` が有限になる割合が 3/11 -> **11/11** になる (doc §18.1)。
+#
+# **1.5 倍が頭打ち**である理由は自己相関ではなく共線性 — e(s) のうち s に線形な成分は
+# 「x が違う」ことと区別できず、フィットに吸収されて残差に出ない。だから GLS も頑健回帰も
+# OLS に勝たない (λ 1〜300 m × nugget 0.02〜0.5 の掃引で一度も勝たなかった。doc §18.3)。
+# **切片ありの OLS で確定**。切片なしは明確に悪化する。
+#
+# 分子の流儀が 2 つあり、**これは分散ではなくバイアスの話**である:
+#
+#   arc   Σ‖Δp‖   現行 d_arc と同じ。蛇行を拾うが pose ノイズで弧長が膨らむ (+0.017%)。
+#                  膨らみ方は σ_perp と pose 間隔に依る = **localization 構成依存**
+#   proj  s_along  区間ポリラインへの弧長投影。横ノイズが落ちるが**実際の蛇行も落ちる**
+#                  (-0.026%)。走者・ルート依存で場所固定寄り = 同一ルートの差分では相殺する
+#
+# **車輪は実経路（蛇行込み）を回すので、分子として正しいのは arc。** proj のほうは
+# `x_hat_regress` として併記し、**2 つの差 (`regress_gap_pct`) を構成ドリフトの検出器**に
+# 使う — ルート固有の値 (odaiba_shinagawa -0.040/-0.043%、odaiba_rinkai -0.028%) なので、
+# ベースラインで記録しておけば「NDT ノイズが変わった / pose レートが変わった」の印になる。
+# arc 側のバイアスは構成が変われば差分で相殺しないので、**この検出器が唯一の歯止め**。
+DEFAULT_MIN_REGRESS_POSES = 10
+
+
+def pose_wheel(sig: "RunSignals", idx: np.ndarray, *, depvar: str = "arc",
+               s_along: Optional[np.ndarray] = None,
+               min_poses: int = DEFAULT_MIN_REGRESS_POSES
+               ) -> Optional[tuple[np.ndarray, np.ndarray]]:
+    """窓内の (pose 側の進行距離 s_i, 窓頭からの車輪積分距離 W_i)。両方 0 起点。
+
+    `idx` は窓内 pose のインデックス (`PassWindow.core`)。`depvar="arc"` は Σ‖Δp‖ の累積、
+    `"proj"` は `s_along`（ポリライン投影）。**境界補間した端点は使わない** —— 回帰は
+    窓内の点だけで決まり、端点の取り方に依存しないことが利得の源だから。
+
+    `integrate_velocity` を pose ごとに呼ぶ (台形則を保つため)。窓を跨げない点は
+    nan になるので落とす。素形は `sf_window_sensitivity.py::pose_wheel`。
+    """
+    idx = np.asarray(idx, int)
+    if idx.size < min_poses:
+        return None
+    t = sig.t_pose_ns[idx]
+    if depvar == "arc":
+        xy = sig.xy[idx]
+        sm = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(xy[:, 0]),
+                                                       np.diff(xy[:, 1])))])
+    elif depvar == "proj":
+        if s_along is None:
+            return None
+        sm = np.asarray(s_along, float)[idx]
+    else:
+        raise ValueError(depvar)
+    t0 = int(t[0])
+    wd = np.asarray([integrate_velocity(sig.t_vel_ns, sig.v_wheel, t0, int(ti))
+                     if ti > t0 else 0.0 for ti in t], float)
+    ok = np.isfinite(wd) & np.isfinite(sm)
+    sm, wd = sm[ok], wd[ok]
+    if len(sm) < min_poses:
+        return None
+    return sm - sm[0], wd
+
+
+def regress_x_hat(sig: "RunSignals", idx: np.ndarray, *, depvar: str = "arc",
+                  s_along: Optional[np.ndarray] = None,
+                  min_poses: int = DEFAULT_MIN_REGRESS_POSES) -> dict:
+    """窓内の全 pose で `s = x·W + c` を OLS (切片あり) し、傾きを x̂ として返す。
+
+    戻りは常に同じキーを持つ dict (推定できなければ全て nan / 0)。
+    """
+    out = {"x_hat": float("nan"), "intercept_m": float("nan"),
+           "resid_rms_m": float("nan"), "n_poses": 0}
+    pw = pose_wheel(sig, idx, depvar=depvar, s_along=s_along, min_poses=min_poses)
+    if pw is None:
+        return out
+    sm, wd = pw
+    A = np.column_stack([wd, np.ones_like(wd)])
+    try:
+        coef = np.linalg.lstsq(A, sm, rcond=None)[0]
+    except np.linalg.LinAlgError:
+        return out
+    resid = sm - A @ coef
+    out.update(x_hat=float(coef[0]), intercept_m=float(coef[1]),
+               resid_rms_m=float(np.sqrt(np.mean(resid ** 2))), n_poses=int(len(sm)))
+    return out
+
+
 def _p95_abs(a: np.ndarray) -> float:
     a = np.asarray(a, float)
     return float(np.percentile(np.abs(a), 95)) if a.size else float("nan")
@@ -263,8 +366,12 @@ PASSES_COLUMNS: tuple[str, ...] = (
     # 窓
     "t_entry_ns", "t_exit_ns", "duration_s", "n_poses", "n_vel_samples", "n_imu_samples",
     "n_ndt_samples", "s_entry_m", "s_exit_m", "span_m",
-    # 観測量
+    # 観測量 (端点。Phase A 以降は QC / 旧観測量との対比用)
     "d_arc_m", "d_chord_m", "d_wheel_m", "x_hat_arc", "x_hat_chord", "arc_chord_pct",
+    # 観測量 (回帰。Phase A で昇格。**主は `x_hat_regress_arc`** = δ 補正済み)
+    "x_hat_regress_arc", "x_hat_regress", "x_hat_regress_arc_raw", "x_hat_regress_raw",
+    "regress_gap_pct", "regress_n_poses", "regress_intercept_m", "regress_resid_rms_m",
+    "delta_ms_applied",
     # δ バイアスの材料 (実装 #2 / #4)。**ゲートしない** (`P2_GATES` に入れない)
     "v_entry", "v_exit", "dv", "dv_over_D",
     # QC (ハードゲート)
@@ -344,12 +451,16 @@ def _empty_values() -> dict:
 
 def compute_pass(sec: sfsec.Section, win: sfsec.PassWindow, sig: RunSignals,
                  obs: Optional[ObservableParams] = None,
-                 run_id: str = "", weight: float = float("nan")) -> PassObservable:
+                 run_id: str = "", weight: float = float("nan"),
+                 params: Optional[sfsec.AggregationParams] = None) -> PassObservable:
     """確定した窓 1 つ分の観測量と QC を作る。
 
     `win` は `sfagg.sections.extract_pass()` / `find_passes()` の戻り値。
+    `params` は δ (`delta_ms`) を読むためだけに要る —— 窓の確定は `sections` 側で
+    済んでいるので、ここで使うのは `delta_ms` の 1 フィールドだけ。
     """
     obs = obs or ObservableParams()
+    params = params or sfsec.AggregationParams()
     common = dict(run_id=run_id, section_id=sec.section_id, pass_idx=win.pass_idx,
                   length_m=sec.length_m, weight=weight)
 
@@ -419,6 +530,25 @@ def compute_pass(sec: sfsec.Section, win: sfsec.PassWindow, sig: RunSignals,
     v_entry = velocity_at(sig.t_vel_ns, sig.v_wheel, t0)
     v_exit = velocity_at(sig.t_vel_ns, sig.v_wheel, t1)
     dv = v_exit - v_entry
+    dv_over_d = dv / d_wheel
+
+    # --- 回帰推定量 (Phase A) ------------------------------------------
+    # 端点推定量 (`x_hat_arc`) は **一切触らない** —— 旧観測量との対比と、
+    # 「窓を壊していない」ことの担保 (実 bag の V1 期待値がそのまま通ること) に使う。
+    reg_arc = regress_x_hat(sig, core, depvar="arc")
+    reg_proj = regress_x_hat(sig, core, depvar="proj", s_along=win.s_along)
+
+    # δ は **推定量の後段で当たる** (doc §18 / `sf_window_sensitivity.py` の注記):
+    # dv_over_D は窓端の速度差 / 車輪距離で推定量の選び方と独立なので、両者は合成できる。
+    # 区間ごとに当ててから長さ加重平均する順序を守ること (逆順だと区間ごとの Δv/D の
+    # 違いが潰れる)。δ が未設定なら恒等写像で、raw 列と一致する。
+    delta_s = None if params.delta_ms is None else float(params.delta_ms) * 1e-3
+    x_reg_arc_raw, x_reg_proj_raw = reg_arc["x_hat"], reg_proj["x_hat"]
+    if delta_s is None:
+        x_reg_arc, x_reg_proj = x_reg_arc_raw, x_reg_proj_raw
+    else:
+        x_reg_arc = delta_correct(x_reg_arc_raw, dv_over_d, delta_s)
+        x_reg_proj = delta_correct(x_reg_proj_raw, dv_over_d, delta_s)
 
     values = {
         "t_entry_ns": t0, "t_exit_ns": t1, "duration_s": win.duration_s,
@@ -428,7 +558,16 @@ def compute_pass(sec: sfsec.Section, win: sfsec.PassWindow, sig: RunSignals,
         "d_arc_m": d_arc, "d_chord_m": d_chord, "d_wheel_m": d_wheel,
         "x_hat_arc": d_arc / d_wheel, "x_hat_chord": d_chord / d_wheel,
         "arc_chord_pct": 100.0 * (d_arc - d_chord) / d_chord if d_chord > 0 else float("nan"),
-        "v_entry": v_entry, "v_exit": v_exit, "dv": dv, "dv_over_D": dv / d_wheel,
+        "x_hat_regress_arc": x_reg_arc, "x_hat_regress": x_reg_proj,
+        "x_hat_regress_arc_raw": x_reg_arc_raw, "x_hat_regress_raw": x_reg_proj_raw,
+        # 分子の流儀の差。δ は両者に同じ係数で当たるので raw / 補正後で同じ値になる。
+        "regress_gap_pct": 100.0 * (x_reg_proj - x_reg_arc) / x_reg_arc
+        if np.isfinite(x_reg_arc) and x_reg_arc != 0 else float("nan"),
+        "regress_n_poses": reg_arc["n_poses"],
+        "regress_intercept_m": reg_arc["intercept_m"],
+        "regress_resid_rms_m": reg_arc["resid_rms_m"],
+        "delta_ms_applied": float("nan") if params.delta_ms is None else float(params.delta_ms),
+        "v_entry": v_entry, "v_exit": v_exit, "dv": dv, "dv_over_D": dv_over_d,
         "coverage": win.coverage, "contiguous": bool(win.contiguous),
         "env_all_zero": env_all_zero,
         "v_min": float(vv.min()) if vv.size else float("nan"),
@@ -528,32 +667,46 @@ def compute_run(ss: sfsec.SectionSet, sig: RunSignals,
                 else [sfsec.extract_pass(sec, sig.t_pose_ns, sig.xy, params)])
         for win in wins:
             out.append(compute_pass(sec, win, sig, obs, run_id=run_id,
-                                    weight=w[sec.section_id]))
+                                    weight=w[sec.section_id], params=params))
     return out
 
 
 # ---------------------------------------------------------------------------
-# δ 補正 (実装 #4)。**QC であって観測量ではない**
+# δ 補正 (実装 #4 で QC として導入 -> **Phase A で観測量に昇格**)
 # ---------------------------------------------------------------------------
 # `pose` に対して `velocity_status` が δ ~= 46 ms 遅れているという実測 (doc §7) から
 #
 #     x_hat ~= x_hat_true * (1 + delta * Delta_v / D)
 #
-# 独立な 2 経路 (x_hat を Δv/D に回帰 45.7 ms / v_pose と v_wheel の直接比較 45.9 ms) が
-# 0.2 ms で一致している。ただし **δ の正体は切り分けられていない** (タイムスタンプの
-# ずれか pose パイプラインの実効遅れか) ので、ここで作る補正値は
+# 独立な 4 経路 (45.7 / 45.9 / 44.9 / 52.0 ms) が一致している。
 #
-#   * `x_hat_arc` / `x_hat_chord` を**上書きしない**
-#   * 採否 (P2 / Stage B) に**一切効かせない**
-#   * `config_fingerprint` の材料に**入れない** (fatal 材料は sections.yaml と
-#     AggregationParams だけで、δ はそのどちらでもない)
+# **2026-09-11 (Phase A) に 3 つの制約を外した。** 実装 #4 の時点では
 #
-# ことを守る。観測量を書き換えると δ の値ひとつで走行間の比較可能性が壊れる
-# (doc §10.3 #4「観測量そのものは変えない。config_fingerprint を割らないため」)。
-# δ が確定するまでは「どれだけずれ得るか」を併記するだけにする。
+#   * `x_hat_arc` / `x_hat_chord` を上書きしない
+#   * 採否 (P2 / Stage B) に一切効かせない
+#   * `config_fingerprint` の材料に入れない
+#
+# を守っていた。**理由は「δ の正体が未確定」だったこと**だが、doc §17 で δ は
+# **車両側の CAN 到着時刻 stamp** に由来すると確定した (`velocity_status` の stamp は
+# SocketCAN を読んだ時刻で、測定時刻はチェーンのどこにも無い。δ の 63〜100% が車両側)。
+# 車輪速は本当に 32〜50 ms 古い時刻の量なので、**補正は物理的に正当**である。
+# 残っていた唯一の理由は版管理 —— 観測量を変えると走行間の比較可能性が壊れる —— で、
+# これは **δ を構成の属性 (`AggregationParams.delta_ms`) にして
+# `config_fingerprint` の fatal 材料に入れる**ことで引き受けた。δ が変われば
+# fingerprint が割れ、混ぜられなくなる。それが正しい挙動 (δ は構成の定数)。
+#
+# 現在の適用範囲:
+#   * `x_hat_regress_arc` / `x_hat_regress` に**当てる** (主の観測量)
+#   * `x_hat_arc` / `x_hat_chord` (端点) には**当てない** —— 旧観測量との対比用に残す
+#   * 未補正の値は `*_raw` 列に併記する (δ の値を後から検算できるように)
+#
+# 上流の直し方は 2 つあり、**どちらも車両インタフェース側**である (localization 側は
+# 既に時刻整合が取れている): (a) VCU が測定時刻を CAN に載せる (本筋)、
+# (b) `j6_interface` に latency パラメータを持たせて `header.stamp -= latency`。
 DELTA_UNKNOWN_NOTE = ("δ は構成ごとの定数で、走行ごとには決まらない "
                       "(14 走行平均 45.9 ms / 個々の 95% CI はゼロを跨ぐ)。"
-                      "既定値は置かない — 値は測ってから渡すこと")
+                      "既定値は置かない — 値は測ってから sections.yaml に書くこと "
+                      "(`sf_delta_identity.py lag`)")
 
 
 def delta_bias_frac(dv_over_D: float, delta_s: float) -> float:

@@ -704,6 +704,139 @@ python3 score_sf_measurement_sections.py /tmp/a.yaml $C --coverage-bias
 
 ---
 
+# 本番パイプラインの観測量 — `sfagg` (Stage 1 / Stage 2)
+
+`sf_extract_run.py`（bag → `passes.csv`）と `sf_aggregate_run.py`（`passes.csv` → `run.json`）。
+**σ_run の判定に使う数字はこのパイプラインが出す。** 設計は Autoware 側の
+`docs/localization/sigma_run/speed_scale_estimator_offline_aggregation.md`。
+
+## 用語 — `c(N)` / `c(inf)` と 3 つの掃引
+
+doc（ロードマップ §1.2）の定義。**旧称「崖」「窓掃引」はどちらも 1 語で別のものを指していた**ので、
+2026-09-11 に書き分けた。**過去のログ（`window_sens/*.log`）には旧称が残っている。**
+
+| 語 | 意味 | 値 / モード |
+|---|---|---|
+| **許容上限 `c(N)` = 目標/√(1/N + 1/N_base)** | **その走行本数 N で** σ_eff ≤ 0.02% を満たせる σ_run の上限。**越えても走行を足せば届く** | N=7, N_base=6 で **0.0359%** |
+| **到達限界 `c(inf)` = 目標·√N_base** | N をいくら積んでも届かない境界。`runs_needed` が `None` を返す | N_base=6 で **0.0490%** |
+| **窓位置掃引** | 窓の**長さを変えずに**区間内を `--stride` 刻みで平行移動 | `--mode groupest`（既定 2 m × 11 窓位置） |
+| **窓長掃引** | 窓の**長さ** W を振る | `--mode width` |
+| **詰め掃引** | 両端 / 片端を c [m] 詰める | `--mode trim` |
+
+## 観測量の定義（2026-09-11 / Phase A で変わった）
+
+```text
+x̂_s   = OLS(切片あり) で Σ‖Δp‖ の累積を車輪積分距離に回帰した傾き / (1 + δ·Δv/D)
+x̂_run = Σ_s w_s · x̂_s                              w_s = sections.yaml の長さ重み
+```
+
+**それ以前は `x̂_s = D_arc(窓の端点間の弧長) / ∫v_wheel dt`** で、窓内に pose が 100 本以上
+あっても**両端 2 本でしか決まっていなかった**。窓端の縦オフセット差 Δe が丸ごと x̂ に乗るので
+σ ≃ k_end/(D√S) のノイズ（場所固定なら「窓くじ」というバイアス）になる。
+
+窓内の全 pose で回帰すると k_end が 3.55〜3.75 cm → 2.30〜2.70 cm に下がる。**1.5 倍が
+頭打ち**なのは自己相関ではなく共線性 —— e(s) のうち s に線形な成分は「x が違う」ことと
+区別できずフィットに吸収される。だから GLS も頑健回帰も OLS に勝たない。**切片ありの OLS で確定。**
+
+実測（odaiba_shinagawa / 2026-07-23 / N=7）:
+
+| 群 | σ_run 旧（端点・δ 無） | σ_run 新（回帰 + δ） | σ_eff (N=7, N_base=6) | 窓位置掃引の有限割合 |
+|---|---|---|---|---|
+| SW | 0.0713% | **0.0266%** | **0.0148%** | 1/11 → **11/11** |
+| NE | 0.0305% | **0.0241%** | **0.0134%** | 4/11 → **11/11** |
+
+## `passes.csv` の 4 推定量
+
+| 列 | 分子 | 推定 | δ |
+|---|---|---|---|
+| **`x_hat_regress_arc`** | Σ‖Δp‖ | 窓内全 pose の OLS | **当たる**（主） |
+| `x_hat_regress` | s_along（ポリライン投影） | 同上 | 当たる |
+| `x_hat_arc` | Σ‖Δp‖（端点補間込み） | 端点 2 点 | 当たらない |
+| `x_hat_chord` | ‖p_exit − p_entry‖ | 端点 2 点 | 当たらない |
+
+`x_hat_regress_arc_raw` / `x_hat_regress_raw` に δ 未補正の値が残るので、**δ は後から検算できる**
+（`run.json` の `delta_qc.reproduces_x_hat_run`）。
+
+**`--estimator` の選択肢は `regress_arc`（既定）/ `arc` / `chord` / `regress`。**
+どれを選んでも `run.json` には 4 つとも出る。**`estimator` は `config_fingerprint` に入らない**
+—— Stage 1 が 4 つとも計算するので、入れると Stage 1 と Stage 2 の digest が原理的に一致しなくなる。
+**その代わりグループ分けの鍵が `(config_fingerprint, estimator)` の組**（`sfagg.config.group_key()`）。
+digest だけで束ねると、同じ `runs/` に貯まった `--estimator arc` の run.json と既定
+`regress_arc` の run.json が 1 グループになり、**端点比で 0.01〜0.02% 違う x̂_run が
+黙って一緒に平均される。**
+
+### 分子の流儀は 2 つあり、これは分散ではなくバイアスの話
+
+| 分子 | バイアス | 性質 |
+|---|---|---|
+| `arc` = Σ‖Δp‖ | **+0.017%** pose ノイズで弧長が膨らむ | **localization 構成依存。構成が変われば差分で相殺しない** |
+| `proj` = s_along | **−0.026%** 実際の蛇行を射影で落とす | 走者・ルート依存で場所固定寄り。同一ルートの差分では相殺する |
+
+**車輪は実経路（蛇行込み）を回すので、分子として正しいのは `arc`。**
+`proj` 側は `x_hat_regress` として併記し、**2 つの差 `regress_gap` を構成ドリフトの検出器**に使う。
+ルート固有の値になるので、ベースラインで記録しておけば「NDT ノイズが変わった / pose レートが
+変わった / 走り方が変わった」の印になる:
+
+| ルート | `regress_gap` ベースライン |
+|---|---|
+| odaiba_shinagawa SW | **−0.0455%** |
+| odaiba_shinagawa NE | **−0.0399%** |
+| odaiba_rinkai | **−0.0256%** |
+
+`arc` 側のバイアスは構成が変われば差分で相殺しないので、**この検出器が唯一の歯止め。省略しないこと。**
+
+## δ は構成の属性（CLI からは渡せない）
+
+```yaml
+# sections.yaml
+meta:
+  aggregation:
+    delta_ms: 45.9   # pose に対する velocity_status の stamp オフセット
+```
+
+`AggregationParams.delta_ms` は `WINDOW_KEYS`（= fatal）なので、**δ が違えば
+`config_fingerprint` が割れ、混ぜられなくなる。** それが正しい挙動（δ は構成の定数）。
+
+- **`sf_aggregate_run.py --delta-ms` は廃止した。** 観測量に昇格した後も残すと**二重に当たる**。
+  渡すと exit 2 で移行先を案内する。**感度解析は `sf_window_sensitivity.py --deltas-ms`。**
+- **δ は推定量の後段で当たる。** `dv_over_D` は窓端の速度差 / 車輪距離で推定量と独立なので
+  合成できる。**区間ごとに当ててから長さ加重平均する順序を守ること**（逆順だと区間ごとの
+  Δv/D の違いが潰れる）。
+- **既定値は置かない。** 45.9 ms は odaiba_shinagawa / 2026-07-23 / 車両 `e14508f0` の値。
+  **ルート・車両が変われば `sf_delta_identity.py lag` で測り直す**（odaiba_rinkai は未測定なので
+  δ 無しで運用中）。
+
+## δ は `passes.csv` 自身とも突き合わせる
+
+`config_fingerprint` は「構成が何を指示したか」しか見ていない。**観測量に実際に何が当たったかは
+`passes.csv` の `delta_ms_applied` 列にしか書いていない**ので、Stage 2 はこの 2 つを突き合わせて
+食い違えば exit 2 にする（`sfagg.aggregate.check_delta_against_config`）:
+
+```
+エラー: δ の食い違い: passes.csv に当たっている δ と構成 (sections.yaml の meta.aggregation.delta_ms) が違う
+  passes.csv (delta_ms_applied): 45.9 ms
+  構成 (meta.aggregation.delta_ms): 無し
+```
+
+**この検査が要る理由**: `meta.json` があれば窓の食い違い（`WINDOW_KEYS`）として fatal になるが、
+**`--no-meta` や sidecar 無しで `passes.csv` を運ぶと warn に落ちる。** そこでも効くのは
+データ自身を正とするこの検査だけ。放置すると δ 補正済みの x̂_run が「δ 無し」の digest で
+記録され、**未補正の走行と 0.037% ずれたまま平均される**（目標 0.02% より大きい）。
+
+## 旧 `passes.csv` は読めない（意図的）
+
+`x_hat_regress_arc` を `REQUIRED_COLUMNS` に入れてあるので、Phase A 前の `passes.csv` は
+読み込みの時点で exit 2 になる。**観測量が違うものを混ぜないための構造的な歯止め**で、
+`config_fingerprint` の break と合わせて二重になっている。再抽出すること。
+
+## Stage B（区間採点）とは観測量が違う
+
+`rescore_sf_sections_arc.py` は**端点推定量のまま**で、Phase A では触っていない。
+**区間の採否は相対比較にしか使わないので実害は無い**という判断。
+後から「なぜ 2 つの観測量があるのか」を再発見しないよう、ここに明文で残す。
+
+---
+
 # 窓依存性の感度解析 — `sf_window_sensitivity.py`
 
 `sf_extract_run.py` の `trace.csv.gz` から**窓を切り直して** x̂ / σ_run の窓依存を出す。
@@ -777,7 +910,8 @@ sigma_run ~= (3.8cm / (D*sqrt(S)))  (+)  delta*sd(dv/D)  (+)  sigma_vehicle
 ### `--mode groupest` — 群レベルで δ × 推定量を同時に当てる（doc §18）
 
 判定に使う数字そのもの（長さ加重の x̂_run の σ_run と `runs_needed`）を、
-**群まるごとの窓を平行移動しながら**出す。詰め掃引だと窓が入れ子になって相関するので、
+**群まるごとの窓を平行移動しながら**出す（= **窓位置掃引**。窓の長さを変える「窓長掃引」
+`--mode width`、両端を詰める「詰め掃引」`--mode trim` とは別物）。詰め掃引だと窓が入れ子になって相関するので、
 平行移動を既定にした。
 
 ```bash
@@ -853,20 +987,20 @@ python3 sf_window_sensitivity.py $D --mode selfcheck
 # 縦オフセット e(s) の復元と走行間再現性 → 場所固定かノイズかの判定
 python3 sf_window_sensitivity.py $D --sections sf_057 --mode offset --step 2
 
-# 窓長 W の掃引。W*sd_pos が一定なら 1/D スケーリングと整合
+# 窓長掃引 (W を振る)。W*sd_pos が一定なら 1/D スケーリングと整合
 python3 sf_window_sensitivity.py $D --sections sf_057 --mode width --stride 5
 
 # 推定量の比較（区間ごと。(a)端点2点[現行] / (b)全pose回帰 / (c)両端平均）
 python3 sf_window_sensitivity.py $D --sections sf_057 --mode estimator --stride 5
 
-# 群レベルで δ × 推定量（**判定に使う数字はこちら**）
+# 窓位置掃引で δ × 推定量（**判定に使う数字はこちら**）
 python3 sf_window_sensitivity.py $D --mode groupest --stride 2 --deltas-ms=-,45.9 \
     --estimators endpoint,regress_arc,regress
 
 # 局所 x̂ プロファイル（**素朴に「場所ごとの SF」と読まないこと。下記の注意**）
 python3 sf_window_sensitivity.py $D --sections sf_057 --mode profile --bin 20
 
-# 両端 / 片端を詰める掃引（群まるごと。長さ加重で x̂_run を作る）
+# 詰め掃引 (両端 / 片端を詰める。群まるごと。長さ加重で x̂_run を作る)
 python3 sf_window_sensitivity.py $D --mode trim --side both --trims 1,2,3,5,10,20 -o trim.csv
 python3 sf_window_sensitivity.py $D --mode slide --width 40 --stride 10 -o slide.csv
 
@@ -960,7 +1094,7 @@ python3 sf_delta_identity.py lag --runs 113252,114350 --shift-pose-ms 30   # 符
 # GNSS のエポック位相を絶対基準にした裏取り
 python3 sf_delta_identity.py gnss --vmin 4 --cell 10
 
-# δ の確度要件 (判定の崖を越えない δ の範囲)
+# δ の確度要件 (到達限界 c(inf) = 0.049% を越えない δ の範囲)
 python3 sf_delta_identity.py accuracy
 ```
 

@@ -387,20 +387,28 @@ def extract(args) -> int:
 
 
 def _print_table(obs_list) -> None:
-    print(f"\n{'id':>8} {'w':>6} {'D_arc':>9} {'D_wheel':>9} {'x_hat':>10} {'a-c%':>7} "
+    # `x_hat` は **主の観測量** (`x_hat_regress_arc`。Phase A で回帰 + δ に昇格)。
+    # 端点推定量は `x_end` として隣に出す —— 2 つの差が Phase A の利得そのもので、
+    # 眺めているだけで「回帰が効いているか」「δ が当たっているか」が読める。
+    print(f"\n{'id':>8} {'w':>6} {'D_arc':>9} {'D_wheel':>9} {'x_hat':>10} {'x_end':>10} "
+          f"{'np':>4} {'a-c%':>7} "
           f"{'被覆':>6} {'env0':>5} {'v_min':>6} {'wzmax':>7} {'lat幅':>6} {'ndt|max|':>8} "
           f"{'resid_mm':>8}")
     for o in obs_list:
         if not o.found:
-            print(f"{o.section_id:>8} {o.weight:6.4f}  {'-':>8} {'-':>9} {'-':>10} {'-':>7} "
+            print(f"{o.section_id:>8} {o.weight:6.4f}  {'-':>8} {'-':>9} {'-':>10} "
+                  f"{'-':>10} {'-':>4} {'-':>7} "
                   f"{'-':>6} {'-':>5} {'-':>6} {'-':>7} {'-':>6} {'-':>8} {'-':>8}  {o.reason}")
             continue
         def g(k, fmt):  # noqa: ANN001
             v = o.get(k)
             return "-".rjust(len(format(0.0, fmt))) if v is None or (
                 isinstance(v, float) and math.isnan(v)) else format(v, fmt)
+        np_ = o.get("regress_n_poses")
         print(f"{o.section_id:>8} {o.weight:6.4f} {g('d_arc_m', '9.3f')} "
-              f"{g('d_wheel_m', '9.3f')} {g('x_hat_arc', '10.6f')} "
+              f"{g('d_wheel_m', '9.3f')} {g('x_hat_regress_arc', '10.6f')} "
+              f"{g('x_hat_arc', '10.6f')} "
+              f"{'-' if np_ is None else int(np_):>4} "
               f"{g('arc_chord_pct', '7.4f')} {g('coverage', '6.3f')} "
               f"{str(o.get('env_all_zero')):>5} {g('v_min', '6.2f')} "
               f"{g('wz_abs_max', '7.4f')} {g('lat_range_m', '6.3f')} "

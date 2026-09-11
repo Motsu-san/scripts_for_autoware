@@ -26,7 +26,7 @@ pose stamp は LiDAR のスキャン開始時刻なので **L_pose <= 0** (幾�
             パケット時刻構造、velocity_status のバースト構造、GNSS のエポック位相
   lag       IMU を第 3 の時計として L_pose - L_imu と L_pose - L_wheel を測る
   gnss      NDT pose と GNSS pose の縦方向差を速度に回帰して L_pose - L_gnss を測る
-  accuracy  delta を eps だけ間違えたときに sigma_run が判定の崖 (0.049%) を
+  accuracy  delta を eps だけ間違えたときに sigma_run が到達限界 c(inf) (0.049%) を
             越えないための delta の許容範囲
 
 使い方
@@ -68,6 +68,9 @@ LIDARS = [f"/sensing/lidar/{n}/pandar_packets" for n in
           ("front_lower", "front_upper", "left_lower", "left_upper",
            "rear_lower", "rear_upper", "right_lower", "right_upper")]
 
+# 到達限界 c(inf) = 0.02% * sqrt(N_base=6)。**走行を何本積んでも目標に届かなくなる境界**で、
+# runs_needed が None を返すのはここ。N 依存の「許容上限 c(N)」(N=7 で 0.0359%) とは別物
+# (doc: ロードマップ §1.2 の用語表)。旧称はどちらも「崖」だった。
 CLIFF_PCT = 0.049      # sigma_eff の下限が 0.02% を切る sigma_run の上限 (§15.5)
 
 
@@ -533,7 +536,7 @@ def _runs_needed(sd_pct, target=0.02, nbase=6, nmax=200):
 
 
 def mode_accuracy(a) -> None:
-    print("delta を間違えたときに sigma_run が判定の崖 "
+    print("delta を間違えたときに sigma_run が到達限界 c(inf) "
           f"({CLIFF_PCT}% = sigma_eff の下限が 0.02% を切る上限) を越えない範囲")
     print()
     for grp, (dirname, rids) in (("SW", ("runs_sw53", SW)), ("NE", ("runs_ne53", NE))):
