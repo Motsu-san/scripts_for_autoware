@@ -1,0 +1,785 @@
+meta:
+  map_file: lanelet2_map.osm
+  map_version: '559'
+  map_sha256: 6a623de7ef435fbc36ef6ff7045a462ac1d17226f6e91f2b1a4aa930654da79b
+  frame: local
+  stage: A+B(arc)
+  criteria:
+    curv_span: 10.0
+    grade_window: 20.0
+    max_grade: 0.005
+    min_clearance: 30.0
+    min_deg_clearance: 50.0
+    min_length: 100.0
+    min_radius: 500.0
+    min_speed_limit: 40.0
+    parallel_max_dheading: 15.0
+    parallel_max_lat: 5.0
+    parallel_min_overlap: 0.1
+    sample_step: 5.0
+    stop_feature_types:
+    - stop_line
+    - traffic_light
+    - crosswalk_polygon
+    use_a6: true
+  n_sections: 2
+  total_length_m: 260.0
+  admissible_length_before_min_length_m: 36215.0
+  sections_schema_version: 2
+  scored_with_runs:
+  - record_replay_20260908_200432_0.db3
+  - record_replay_20260908_202417_0.db3
+  - record_replay_20260908_204404_0.db3
+  - record_replay_20260908_210116_0.db3
+  - record_replay_20260908_212027_0.db3
+  - record_replay_20260908_213840_0.db3
+  - record_replay_20260908_222458_0.db3
+  stage_b_criteria:
+    min_coverage: 0.98
+    min_speed: 6.0
+    max_a_long_p90: 0.2
+    max_ndt_long_dev: 0.03
+    min_poses_per_pass: 30
+    max_wz: 0.05
+    max_lat_range_m: 3.0
+    max_lat_offset_m: 1.75
+    b3_mode: qc
+    lateral_gate: 8.0
+    boundary_eps: 0.5
+    clamp_trim: 1.0
+    cell_m: 24.8
+    max_dheading_deg: 60.0
+    b4_mode: qc
+    rollup: rate
+  stage_b_rollup:
+    mode: rate
+    applied: true
+    p2_shared_gates:
+    - B1
+    - B2
+    - B7
+    - B8
+    - B8b
+    method: exact
+    n_runs: 7
+    candidates:
+    - section_id: sf_044
+      length_m: 145.0
+      n_pass_p2: 5
+    - section_id: sf_072
+      length_m: 115.0
+      n_pass_p2: 5
+    and:
+      sections: []
+      total_length_m: 0.0
+      runs_passing_p2: 7
+      expected_yield_m_per_run: 0.0
+    runs_kept_by_p2:
+    - '123714'
+    - '140755'
+    - '143704'
+    - '150721'
+    rate:
+      sections:
+      - sf_044
+      - sf_072
+      total_length_m: 260.0
+      runs_passing_p2: 4
+      expected_yield_m_per_run: 148.57
+  stage_b_observable: arc_length_ratio
+  stage_b_env_source: lanelet2:lanelet2_map.osm#degenerate_area@6a623de7ef435fbc
+  environment:
+    source: lanelet2
+    area_type: degenerate_area
+    default_environment_id: 0
+    default_longitudinal_scale_factor: 1.0
+    map_longitudinal_scale_factor_attribute: longitudinal_scale_factor
+    subtype_to_environment_id:
+      feature_poor_road: 2
+      uniform_road: 1
+    allowed_environment_ids:
+    - 0
+  stage_b_env_areas: []
+  stage_b_env_v5b:
+    n_compared: 36305
+    n_mismatch: 0
+    match_pct: 100.0
+  stage_b_ndt_baseline_m: -0.05886
+  traffic_context:
+    note: 'σ_run の解釈への注記。走行の足切りには使わない (§13.3: 事前指標は v_min の走行効果を予測できない)'
+    n_runs: 7
+    reference_run: '113252'
+    n_bins_comparable: 51
+    span_m: 1275.0
+    var_between: 5.9558
+    var_within: 0.7546
+    structure_frac: 0.8875
+    traffic_frac: 0.1125
+    sd_between_runs_median: 0.559
+    sd_between_runs_p90: 1.284
+    map_file: lanelet2_map.osm
+    n_stop_features: 5842
+    params:
+      stop_speed: 0.3
+      stop_min_s: 1.0
+      excess_min_stop_s: 5.0
+      head_skip_m: 60.0
+      peer_radius_m: 20.0
+      feature_radius_m: 20.0
+      slow_speed: 6.0
+      slow_feature_clearance_m: 50.0
+      bin_m: 25.0
+      thin_step_m: 5.0
+      lateral_gate_m: 25.0
+    runs:
+      '113252':
+        run_id: '113252'
+        duration_s: 636.5
+        path_m: 1377.2591
+        mean_speed: 2.1638
+        delay_ratio: 0.2304
+        n_stops: 8
+        stop_time_s: 300.9
+        stop_time_near_feature_s: 297.3
+        stop_time_far_feature_s: 3.6
+        head_idle_s: 68.5
+        stop_excess_s: 133.35
+        n_stops_without_peer: 0
+        traffic_slow_pct: 8.163
+      '120221':
+        run_id: '120221'
+        duration_s: 529.1
+        path_m: 1331.3032
+        mean_speed: 2.5162
+        delay_ratio: 0.0228
+        n_stops: 7
+        stop_time_s: 232.2
+        stop_time_near_feature_s: 226.9
+        stop_time_far_feature_s: 5.3
+        head_idle_s: 20.1
+        stop_excess_s: 43.65
+        n_stops_without_peer: 0
+        traffic_slow_pct: 7.223
+      '123714':
+        run_id: '123714'
+        duration_s: 428.0
+        path_m: 1310.1445
+        mean_speed: 3.0611
+        delay_ratio: -0.1726
+        n_stops: 4
+        stop_time_s: 144.5
+        stop_time_near_feature_s: 137.6
+        stop_time_far_feature_s: 6.9
+        head_idle_s: 24.9
+        stop_excess_s: 1.25
+        n_stops_without_peer: 0
+        traffic_slow_pct: 4.5234
+      '140755':
+        run_id: '140755'
+        duration_s: 517.3
+        path_m: 1318.8681
+        mean_speed: 2.5495
+        delay_ratio: 0.0
+        n_stops: 8
+        stop_time_s: 234.6
+        stop_time_near_feature_s: 228.7
+        stop_time_far_feature_s: 5.9
+        head_idle_s: 18.4
+        stop_excess_s: 63.2
+        n_stops_without_peer: 0
+        traffic_slow_pct: 6.7424
+      '143704':
+        run_id: '143704'
+        duration_s: 444.1
+        path_m: 1323.5031
+        mean_speed: 2.9802
+        delay_ratio: -0.1415
+        n_stops: 4
+        stop_time_s: 134.1
+        stop_time_near_feature_s: 128.7
+        stop_time_far_feature_s: 5.4
+        head_idle_s: 38.3
+        stop_excess_s: 1.55
+        n_stops_without_peer: 0
+        traffic_slow_pct: 5.8358
+      '150721':
+        run_id: '150721'
+        duration_s: 567.6498
+        path_m: 1358.3719
+        mean_speed: 2.393
+        delay_ratio: 0.0973
+        n_stops: 9
+        stop_time_s: 182.0
+        stop_time_near_feature_s: 172.5
+        stop_time_far_feature_s: 9.5
+        head_idle_s: 121.0498
+        stop_excess_s: 24.55
+        n_stops_without_peer: 0
+        traffic_slow_pct: 6.4464
+      '162105':
+        run_id: '162105'
+        duration_s: 513.2
+        path_m: 1312.3438
+        mean_speed: 2.5572
+        delay_ratio: -0.0079
+        n_stops: 7
+        stop_time_s: 207.5
+        stop_time_near_feature_s: 182.3
+        stop_time_far_feature_s: 25.2
+        head_idle_s: 22.3
+        stop_excess_s: 54.55
+        n_stops_without_peer: 0
+        traffic_slow_pct: 5.6268
+  n_bidirectional_pairs: 0
+  aggregation:
+    observable: arc_length_ratio
+    boundary: interpolated_at_s0_and_sL
+    lateral_gate_m: 8.0
+    max_dheading_deg: 60.0
+    boundary_eps_m: 0.5
+    clamp_trim_m: 1.0
+    min_coverage: 0.98
+    min_speed: 6.0
+    max_wz: 0.05
+    max_lat_range_m: 3.0
+    max_lat_offset_m: 1.75
+    weights: length
+sections:
+- section_id: sf_044
+  lanelet_ids:
+  - 162
+  heading_rad: -2.5672
+  s_start_m: 70.0
+  s_end_m: 215.0
+  length_m: 145.0
+  stage_a:
+    grade: -0.0012
+    curvature_radius_min_m: 19580.0
+    stop_feature_clearance_m: 31.6
+    degenerate_area_clearance_m: inf
+    speed_limit_kmh: 60.0
+  paired_with: null
+  parallel_group: pg_029
+  parallel_members:
+  - sf_042
+  - sf_044
+  polyline:
+  - - 89291.383
+    - 42779.491
+    - 6.943
+  - - 89287.185
+    - 42776.775
+    - 6.962
+  - - 89282.987
+    - 42774.058
+    - 6.982
+  - - 89278.79
+    - 42771.341
+    - 6.994
+  - - 89274.593
+    - 42768.624
+    - 7.013
+  - - 89270.395
+    - 42765.908
+    - 7.026
+  - - 89266.197
+    - 42763.191
+    - 7.024
+  - - 89261.999
+    - 42760.475
+    - 7.026
+  - - 89257.802
+    - 42757.757
+    - 7.028
+  - - 89253.605
+    - 42755.04
+    - 7.018
+  - - 89249.407
+    - 42752.323
+    - 7.02
+  - - 89245.21
+    - 42749.607
+    - 7.015
+  - - 89241.012
+    - 42746.89
+    - 7.012
+  - - 89236.815
+    - 42744.173
+    - 6.997
+  - - 89232.617
+    - 42741.457
+    - 6.986
+  - - 89228.42
+    - 42738.74
+    - 6.974
+  - - 89224.222
+    - 42736.023
+    - 6.951
+  - - 89220.025
+    - 42733.306
+    - 6.941
+  - - 89215.827
+    - 42730.589
+    - 6.927
+  - - 89211.63
+    - 42727.872
+    - 6.897
+  - - 89207.432
+    - 42725.156
+    - 6.869
+  - - 89203.235
+    - 42722.439
+    - 6.854
+  - - 89199.037
+    - 42719.723
+    - 6.838
+  - - 89194.84
+    - 42717.005
+    - 6.824
+  - - 89190.642
+    - 42714.288
+    - 6.807
+  - - 89186.445
+    - 42711.572
+    - 6.783
+  - - 89182.247
+    - 42708.855
+    - 6.773
+  - - 89178.05
+    - 42706.138
+    - 6.769
+  - - 89173.852
+    - 42703.422
+    - 6.76
+  - - 89169.655
+    - 42700.704
+    - 6.747
+  stage_b_arc:
+    observable: arc_length_ratio
+    n_runs: 7
+    n_found: 7
+    n_pass: 5
+    pass_rate: 0.7143
+    rollup: rate
+    n_pass_p2: 5
+    p2_pass_rate: 0.7143
+    p2_rejected_by:
+    - B2
+    per_run:
+      '113252':
+        found: true
+        rejected_by:
+        - B2
+        coverage: 1.0
+        n_poses: 182
+        v_min: 5.3
+        a_long_p90: 0.4925
+        wz_abs_max: 0.0174
+        lat_range_m: 0.961
+        lat_off_med_m: 0.395
+        lat_off_mean_m: 0.308
+        v_entry: 7.689
+        v_exit: 5.307
+        dv: -2.383
+        dv_over_D: -0.016471
+        x_hat_arc: 0.996336
+      '120221':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 162
+        v_min: 6.216
+        a_long_p90: 0.6014
+        wz_abs_max: 0.04116
+        lat_range_m: 1.944
+        lat_off_med_m: -0.151
+        lat_off_mean_m: -0.331
+        v_entry: 8.384
+        v_exit: 6.205
+        dv: -2.179
+        dv_over_D: -0.015069
+        x_hat_arc: 0.996778
+      '123714':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 172
+        v_min: 6.577
+        a_long_p90: 0.3098
+        wz_abs_max: 0.02688
+        lat_range_m: 1.587
+        lat_off_med_m: 0.239
+        lat_off_mean_m: 0.036
+        v_entry: 9.046
+        v_exit: 6.565
+        dv: -2.481
+        dv_over_D: -0.017135
+        x_hat_arc: 0.995645
+      '140755':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 155
+        v_min: 6.013
+        a_long_p90: 0.5739
+        wz_abs_max: 0.02006
+        lat_range_m: 0.384
+        lat_off_med_m: -0.036
+        lat_off_mean_m: -0.055
+        v_entry: 9.566
+        v_exit: 6.0
+        dv: -3.566
+        dv_over_D: -0.024647
+        x_hat_arc: 0.995752
+      '143704':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 169
+        v_min: 6.264
+        a_long_p90: 0.4524
+        wz_abs_max: 0.01847
+        lat_range_m: 0.523
+        lat_off_med_m: 0.286
+        lat_off_mean_m: 0.271
+        v_entry: 8.458
+        v_exit: 6.249
+        dv: -2.209
+        dv_over_D: -0.015282
+        x_hat_arc: 0.996676
+      '150721':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 143
+        v_min: 9.374
+        a_long_p90: 0.1857
+        wz_abs_max: 0.01655
+        lat_range_m: 0.423
+        lat_off_med_m: 0.183
+        lat_off_mean_m: 0.162
+        v_entry: 9.377
+        v_exit: 9.715
+        dv: 0.339
+        dv_over_D: 0.002345
+        x_hat_arc: 0.997307
+      '162105':
+        found: true
+        rejected_by:
+        - B2
+        coverage: 1.0
+        n_poses: 161
+        v_min: 5.245
+        a_long_p90: 0.6603
+        wz_abs_max: 0.02102
+        lat_range_m: 0.205
+        lat_off_med_m: -0.191
+        lat_off_mean_m: -0.186
+        v_entry: 9.549
+        v_exit: 5.273
+        dv: -4.276
+        dv_over_D: -0.02955
+        x_hat_arc: 0.99615
+    coverage_min: 1.0
+    n_poses_min: 143
+    v_min: 5.245
+    a_long_p90_max: 0.6603
+    a_long_p90_tick_max: 0.8972
+    dv_over_D_mean: -0.016544
+    dv_over_D_sd: 0.009965
+    ndt_long_dev: -0.01239
+    ndt_step_resid_std_mm_max: 60.1
+    wz_abs_max: 0.04116
+    lat_range_m_max: 1.944
+    lat_off_med_absmax: 0.395
+    parallel_group: pg_029
+    parallel_dup_of: null
+    inter_run_lat_sep_m: 0.625
+    inter_run_dsf: 0.000591
+    inter_run_dsf_p2: 0.000791
+    x_hat_arc:
+    - 0.996336
+    - 0.996778
+    - 0.995645
+    - 0.995752
+    - 0.996676
+    - 0.997307
+    - 0.99615
+    x_hat_chord:
+    - 0.995605
+    - 0.996045
+    - 0.99491
+    - 0.995222
+    - 0.996225
+    - 0.996928
+    - 0.995577
+    arc_chord_pct:
+    - 0.0734
+    - 0.0736
+    - 0.0739
+    - 0.0533
+    - 0.0452
+    - 0.0381
+    - 0.0576
+    rejected_by: null
+- section_id: sf_072
+  lanelet_ids:
+  - 166
+  heading_rad: -2.5671
+  s_start_m: 290.0
+  s_end_m: 405.0
+  length_m: 115.0
+  stage_a:
+    grade: -0.0002
+    curvature_radius_min_m: 506.4
+    stop_feature_clearance_m: 31.8
+    degenerate_area_clearance_m: inf
+    speed_limit_kmh: 60.0
+  paired_with: null
+  parallel_group: pg_039
+  parallel_members:
+  - sf_062
+  - sf_072
+  polyline:
+  - - 89106.707
+    - 42659.93
+    - 6.905
+  - - 89102.51
+    - 42657.212
+    - 6.915
+  - - 89098.313
+    - 42654.495
+    - 6.933
+  - - 89094.117
+    - 42651.776
+    - 6.946
+  - - 89089.92
+    - 42649.058
+    - 6.962
+  - - 89085.723
+    - 42646.34
+    - 6.983
+  - - 89081.527
+    - 42643.622
+    - 6.996
+  - - 89077.33
+    - 42640.904
+    - 6.997
+  - - 89073.133
+    - 42638.187
+    - 7.008
+  - - 89068.933
+    - 42635.474
+    - 7.017
+  - - 89064.73
+    - 42632.764
+    - 7.014
+  - - 89060.528
+    - 42630.055
+    - 7.022
+  - - 89056.331
+    - 42627.338
+    - 7.027
+  - - 89052.135
+    - 42624.619
+    - 7.025
+  - - 89047.938
+    - 42621.901
+    - 7.018
+  - - 89043.742
+    - 42619.182
+    - 7.005
+  - - 89039.546
+    - 42616.463
+    - 6.993
+  - - 89035.349
+    - 42613.745
+    - 6.984
+  - - 89031.152
+    - 42611.027
+    - 6.969
+  - - 89026.954
+    - 42608.312
+    - 6.942
+  - - 89022.757
+    - 42605.594
+    - 6.918
+  - - 89018.56
+    - 42602.876
+    - 6.901
+  - - 89014.363
+    - 42600.158
+    - 6.887
+  - - 89010.167
+    - 42597.439
+    - 6.88
+  stage_b_arc:
+    observable: arc_length_ratio
+    n_runs: 7
+    n_found: 7
+    n_pass: 5
+    pass_rate: 0.7143
+    rollup: rate
+    n_pass_p2: 5
+    p2_pass_rate: 0.7143
+    p2_rejected_by:
+    - B2
+    - B7
+    per_run:
+      '113252':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 129
+        v_min: 7.67
+        a_long_p90: 0.3459
+        wz_abs_max: 0.04417
+        lat_range_m: 1.612
+        lat_off_med_m: 0.02
+        lat_off_mean_m: -0.375
+        v_entry: 8.449
+        v_exit: 7.67
+        dv: -0.779
+        dv_over_D: -0.006807
+        x_hat_arc: 0.996242
+      '120221':
+        found: true
+        rejected_by:
+        - B2
+        - B7
+        coverage: 1.0
+        n_poses: 163
+        v_min: 3.99
+        a_long_p90: 0.5063
+        wz_abs_max: 0.05695
+        lat_range_m: 1.877
+        lat_off_med_m: -1.15
+        lat_off_mean_m: -0.908
+        v_entry: 5.562
+        v_exit: 7.678
+        dv: 2.116
+        dv_over_D: 0.018521
+        x_hat_arc: 0.999084
+      '123714':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 134
+        v_min: 7.825
+        a_long_p90: 0.2043
+        wz_abs_max: 0.04904
+        lat_range_m: 0.99
+        lat_off_med_m: -0.095
+        lat_off_mean_m: -0.042
+        v_entry: 8.08
+        v_exit: 7.828
+        dv: -0.252
+        dv_over_D: -0.002207
+        x_hat_arc: 0.997903
+      '140755':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 135
+        v_min: 6.453
+        a_long_p90: 0.4656
+        wz_abs_max: 0.03575
+        lat_range_m: 1.053
+        lat_off_med_m: -1.274
+        lat_off_mean_m: -1.201
+        v_entry: 8.41
+        v_exit: 6.447
+        dv: -1.963
+        dv_over_D: -0.017156
+        x_hat_arc: 0.997024
+      '143704':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 169
+        v_min: 6.361
+        a_long_p90: 0.1109
+        wz_abs_max: 0.03799
+        lat_range_m: 1.241
+        lat_off_med_m: 0.099
+        lat_off_mean_m: -0.047
+        v_entry: 6.5
+        v_exit: 6.649
+        dv: 0.149
+        dv_over_D: 0.001307
+        x_hat_arc: 0.997797
+      '150721':
+        found: true
+        rejected_by: null
+        coverage: 1.0
+        n_poses: 138
+        v_min: 7.964
+        a_long_p90: 0.0894
+        wz_abs_max: 0.01112
+        lat_range_m: 0.366
+        lat_off_med_m: -0.408
+        lat_off_mean_m: -0.378
+        v_entry: 7.973
+        v_exit: 8.271
+        dv: 0.298
+        dv_over_D: 0.002611
+        x_hat_arc: 0.998321
+      '162105':
+        found: true
+        rejected_by:
+        - B2
+        coverage: 1.0
+        n_poses: 139
+        v_min: 5.571
+        a_long_p90: 0.5223
+        wz_abs_max: 0.01463
+        lat_range_m: 0.64
+        lat_off_med_m: -0.263
+        lat_off_mean_m: -0.222
+        v_entry: 8.345
+        v_exit: 5.567
+        dv: -2.778
+        dv_over_D: -0.02428
+        x_hat_arc: 0.99716
+    coverage_min: 1.0
+    n_poses_min: 129
+    v_min: 3.99
+    a_long_p90_max: 0.5223
+    a_long_p90_tick_max: 0.9378
+    dv_over_D_mean: -0.004001
+    dv_over_D_sd: 0.013991
+    ndt_long_dev: -0.00209
+    ndt_step_resid_std_mm_max: 65.9
+    wz_abs_max: 0.05695
+    lat_range_m_max: 1.877
+    lat_off_med_absmax: 1.274
+    parallel_group: pg_039
+    parallel_dup_of: null
+    inter_run_lat_sep_m: 0.726
+    inter_run_dsf: 0.000932
+    inter_run_dsf_p2: 0.000541
+    x_hat_arc:
+    - 0.996242
+    - 0.999084
+    - 0.997903
+    - 0.997024
+    - 0.997797
+    - 0.998321
+    - 0.99716
+    x_hat_chord:
+    - 0.995867
+    - 0.99814
+    - 0.997482
+    - 0.996606
+    - 0.997233
+    - 0.997949
+    - 0.996877
+    arc_chord_pct:
+    - 0.0376
+    - 0.0945
+    - 0.0422
+    - 0.042
+    - 0.0565
+    - 0.0373
+    - 0.0284
+    rejected_by: null

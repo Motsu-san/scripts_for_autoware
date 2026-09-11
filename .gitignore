@@ -220,3 +220,10 @@ launch_replay_localization/vehicle_hash_map.yaml
 
 temp/
 tmp/
+
+# speed_scale_place_dependency: 実測成果物・ログ（旧観測量の記録としてディスク上に残す）
+speed_scale_place_dependency/runs/
+speed_scale_place_dependency/runs_*/
+speed_scale_place_dependency/window_sens/
+speed_scale_place_dependency/delta_id/
+speed_scale_place_dependency/.pytest_cache/

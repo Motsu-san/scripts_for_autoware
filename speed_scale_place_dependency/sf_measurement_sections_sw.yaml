@@ -1,0 +1,86 @@
+meta:
+  map_file: lanelet2_map.osm
+  map_version: '559'
+  map_sha256: 6a623de7ef435fbc36ef6ff7045a462ac1d17226f6e91f2b1a4aa930654da79b
+  frame: local
+  stage: A+B(arc)
+  criteria:
+    curv_span: 10.0
+    grade_window: 20.0
+    max_grade: 0.005
+    min_clearance: 30.0
+    min_deg_clearance: 50.0
+    min_length: 100.0
+    min_radius: 500.0
+    min_speed_limit: 40.0
+    parallel_max_dheading: 15.0
+    parallel_max_lat: 5.0
+    parallel_min_overlap: 0.1
+    sample_step: 5.0
+    stop_feature_types:
+    - stop_line
+    - traffic_light
+    - crosswalk_polygon
+    use_a6: true
+  n_sections: 0
+  total_length_m: 0
+  admissible_length_before_min_length_m: 36215.0
+  sections_schema_version: 2
+  scored_with_runs:
+  - record_replay_20260908_200432_0.db3
+  - record_replay_20260908_202417_0.db3
+  - record_replay_20260908_204404_0.db3
+  - record_replay_20260908_210116_0.db3
+  - record_replay_20260908_212027_0.db3
+  - record_replay_20260908_213840_0.db3
+  - record_replay_20260908_222458_0.db3
+  stage_b_criteria:
+    min_coverage: 0.98
+    min_speed: 6.0
+    max_a_long_p90: 0.2
+    max_ndt_long_dev: 0.03
+    min_poses_per_pass: 30
+    max_wz: 0.05
+    max_lat_range_m: 3.0
+    max_lat_offset_m: 1.75
+    b3_mode: qc
+    lateral_gate: 8.0
+    boundary_eps: 0.5
+    clamp_trim: 1.0
+    cell_m: 24.8
+    max_dheading_deg: 60.0
+    b4_mode: qc
+  stage_b_observable: arc_length_ratio
+  stage_b_env_source: lanelet2:lanelet2_map.osm#degenerate_area@6a623de7ef435fbc
+  environment:
+    source: lanelet2
+    area_type: degenerate_area
+    default_environment_id: 0
+    default_longitudinal_scale_factor: 1.0
+    map_longitudinal_scale_factor_attribute: longitudinal_scale_factor
+    subtype_to_environment_id:
+      feature_poor_road: 2
+      uniform_road: 1
+    allowed_environment_ids:
+    - 0
+  stage_b_env_areas: []
+  stage_b_env_v5b:
+    n_compared: 36305
+    n_mismatch: 0
+    match_pct: 100.0
+  stage_b_ndt_baseline_m: -0.05886
+  n_bidirectional_pairs: 0
+  aggregation:
+    observable: arc_length_ratio
+    boundary: interpolated_at_s0_and_sL
+    lateral_gate_m: 8.0
+    max_dheading_deg: 60.0
+    boundary_eps_m: 0.5
+    clamp_trim_m: 1.0
+    min_coverage: 0.98
+    min_speed: 6.0
+    max_wz: 0.05
+    max_lat_range_m: 3.0
+    max_lat_offset_m: 1.75
+    weights: length
+sections: []
