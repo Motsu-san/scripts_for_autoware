@@ -7,10 +7,11 @@
 #
 # Usage:
 #   cd <autoware_ws>
-#   AUTOWARE_WS=$PWD ./measure_ndt_pose_mean.sh [options] <MAP_PATH> <SOURCE_ROSBAG> [TARGET_UNIX_SEC]
+#   AUTOWARE_WS=$PWD ./measure_ndt_pose_mean.sh [options] <MAP_PATH> <SOURCE_ROSBAG>
 #
 # Options:
 #   -n, --n-runs <N>        実行回数(既定: 3)
+#   -t, --target <SEC>      対象時刻 UNIX 秒(省略時: ndt_start_pose.yaml の header.stamp)
 #   --force-sample-vehicle  互換用に受け取るが direct 方式では未使用
 #   -h, --help
 #
@@ -38,13 +39,14 @@ AGG_PY="$SCRIPT_DIR/aggregate_ndt_direct_result.py"
 AUTOWARE_WS="${AUTOWARE_WS:-$(pwd)}"
 
 usage() {
-    echo "Usage: AUTOWARE_WS=<ws> $0 [options] <MAP_PATH> <SOURCE_ROSBAG> [TARGET_UNIX_SEC]" >&2
-    echo "  TARGET_UNIX_SEC 省略時: ndt_start_pose.yaml の header.stamp を使用" >&2
-    echo "  -n, --n-runs <N>  実行回数(既定: 3)" >&2
+    echo "Usage: AUTOWARE_WS=<ws> $0 [options] <MAP_PATH> <SOURCE_ROSBAG>" >&2
+    echo "  -n, --n-runs <N>   実行回数(既定: 3)" >&2
+    echo "  -t, --target <SEC> 対象時刻 UNIX 秒(省略時: ndt_start_pose.yaml の header.stamp)" >&2
     echo "  ndt_start_pose.yaml: rosbag と同じ階層(NDT_START_POSE_YAML で上書き可)" >&2
 }
 
 N_RUNS=3
+TARGET_UNIX_SEC=""
 POSITIONAL=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -59,6 +61,19 @@ while [[ $# -gt 0 ]]; do
             ;;
         --n-runs=*)
             N_RUNS="${1#*=}"
+            shift
+            ;;
+        -t|--target)
+            if [[ $# -lt 2 ]]; then
+                echo "Error: $1 には値が必要です" >&2
+                usage
+                exit 1
+            fi
+            TARGET_UNIX_SEC="$2"
+            shift 2
+            ;;
+        --target=*)
+            TARGET_UNIX_SEC="${1#*=}"
             shift
             ;;
         --force-sample-vehicle)
@@ -82,14 +97,13 @@ while [[ $# -gt 0 ]]; do
 done
 set -- "${POSITIONAL[@]}"
 
-if [[ $# -lt 2 ]]; then
+if [[ $# -ne 2 ]]; then
     usage
     exit 1
 fi
 
 MAP_PATH="$1"
 SOURCE_ROSBAG="$2"
-TARGET_UNIX_SEC="${3:-}"
 
 if [[ ! -f "$DIRECT_SH" ]]; then
     echo "Error: $DIRECT_SH not found" >&2
