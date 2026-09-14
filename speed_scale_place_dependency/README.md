@@ -717,8 +717,8 @@ doc（ロードマップ §1.2）の定義。**旧称「崖」「窓掃引」は
 
 | 語 | 意味 | 値 / モード |
 |---|---|---|
-| **許容上限 `c(N)` = 目標/√(1/N + 1/N_base)** | **その走行本数 N で** σ_eff ≤ 0.02% を満たせる σ_run の上限。**越えても走行を足せば届く** | N=7, N_base=6 で **0.0359%** |
-| **到達限界 `c(inf)` = 目標·√N_base** | N をいくら積んでも届かない境界。`runs_needed` が `None` を返す | N_base=6 で **0.0490%** |
+| **許容上限 `c(N)` = 目標/√(1/N + 1/N_base)** | **その走行本数 N で** σ_eff ≤ 0.02% を満たせる σ_run の上限。**越えても走行を足せば届く** | N=7, N_base=6 で 0.0359%。**N_base=7（Phase B の確定値）で 0.0374%** |
+| **到達限界 `c(inf)` = 目標·√N_base** | N をいくら積んでも届かない境界。`runs_needed` が `None` を返す | N_base=6 で 0.0490%。**N_base=7 で 0.0529%** |
 | **窓位置掃引** | 窓の**長さを変えずに**区間内を `--stride` 刻みで平行移動 | `--mode groupest`（既定 2 m × 11 窓位置） |
 | **窓長掃引** | 窓の**長さ** W を振る | `--mode width` |
 | **詰め掃引** | 両端 / 片端を c [m] 詰める | `--mode trim` |
@@ -834,6 +834,49 @@ meta:
 `rescore_sf_sections_arc.py` は**端点推定量のまま**で、Phase A では触っていない。
 **区間の採否は相対比較にしか使わないので実害は無い**という判断。
 後から「なぜ 2 つの観測量があるのか」を再発見しないよう、ここに明文で残す。
+
+## Phase B — ベースラインとプール σ̂（`sf_sigma_run.py`、2026-09-14）
+
+doc: `docs/localization/phase_B/phase_b_execution_plan.md`。Stage 3（`sf_decide.py`、#9）の**統計部分だけ**を
+先に切り出した読み出し専用 CLI。判定（Δ の有意性・提案 patch・台帳）はしない。
+
+```bash
+# ベースラインを凍結する（既存 7 本から。手で書かない）。台帳 (#9) ができたら decision 行に移す
+python3 sf_sigma_run.py --write-baseline baseline_sw.json --baseline-runs 'runs_sw53_pa/*.run.json' --label sw
+# 判定群を足して評価する（--runs 0 本 = 現状値）。exit 0 = 完了条件を満たした / 1 = まだ / 2 = 同じ母集団でない
+python3 sf_sigma_run.py --baseline baseline_sw.json --runs 'runs_sw53_pb/*.run.json' \
+    --sections sf_measurement_sections_sw_a4_53_a9_53.yaml [--json report_sw.json]
+```
+
+**設計判断 3 つ（ユーザー確認済み）**:
+
+| | 内容 | 実体 |
+|---|---|---|
+| **N_base = 7** | odaiba_shinagawa / 07-23 の既存 7 本（Phase A 構成）を群ごとにベースラインに凍結。新規走行は全部判定側 N | `baseline_sw.json` / `baseline_ne.json`（x̂_base SW 0.997662 / NE 0.994853、fingerprint `d76a3af…` / `7b4abf2…`）。`sfagg.stats.DEFAULT_N_BASE` |
+| **σ̂_run はプール** | σ̂² = [(N_base−1)s_base² + (N−1)s_cur²]/(N_base+N−2)。平均は違ってよい（Δ は汚さない）が分散は同じと仮定し、**F = s_cur²/s_base² で検査**。F > F_0.95 なら判定群のほうがばらついている（日間変動の印）→ プールせず判定群のみの std で読む | `sfagg.stats.sigma_run_pooled()`（`SigmaRun.source == "pooled"`、`f_ratio` / `f_crit` / `f_ok`） |
+| **完了条件は CI 上限** | σ̂·f_up(df) ≤ c(N)。点推定（`runs_needed`）と CI 版（`runs_needed_ci`）は 4〜5 倍違う | `sfagg.stats.runs_needed_ci(σ̂, target, n_base, df_extra=n_base−1)`、`c_n()` / `c_inf()` / `f_up()` |
+
+**必要 N（Phase A 実測 σ̂ SW 0.0266% / NE 0.0241%、N_base=7）**: 点推定 3 / 2、非プール CI 12 / 10、**プール CI 9 / 7**。
+日間変動で σ̂ が 0.030% に悪化しても 12。ロードマップ §5.2 の「17〜23」は Phase A 前の σ̂ で古い。
+進捗の物差し σ̂_pass(N) = c(N)/f_up(N_base+N−2): N=5 で 0.0214%、7 で 0.0247%、9 で 0.0272%、12 で 0.0300%。
+
+**`regress_gap` の帯（構成ドリフトの検出器）は `sections.yaml` の `meta.qc.regress_gap_band`** に置いた
+（SW [−0.0690, −0.0328]% / NE [−0.0669, −0.0222]%。ベースライン 7 走行の観測範囲を外側に丸めたもの）。
+Stage 2 が帯外なら `warnings` に名指しで出す（`run.json` の `regress_gap_band.inside`）。
+**`meta.qc` は fingerprint の材料に入らない**（warn バケツ）—— fatal に入れると帯を引き直すたびに
+ベースラインが使えなくなる。`test_sfagg_aggregate.py [10]` がそれを固定している。
+帯を yaml に足すと `sections_yaml_sha256` が動くので、**旧 passes.csv を新 yaml で再集計すると
+「sections_yaml_sha256 が Stage 1 と違う」の warn が出る**（fatal ではない。geometry は同じ）。
+
+出力の読み方（`[4] 完了条件`）: ✅/❌ は「σ̂ ≤ c(N)」「CI 上限 ≤ c(N)（プール = Phase B の到達点）」
+「同（非プール）」「等分散」の 4 行。判定側 N=0 のときは c(N) が定義できないので、ベースライン群を
+N=N_base の判定群と見なした c(N_base; N_base) に対する現状値を出す（Phase A 実施記録 §2.3 と同じ土俵）。
+`[5]` の日ごとの群平均と日間 / 日内 std は Phase C の材料。
+
+- `--n-base` を持つ CLI（`sf_window_sensitivity.py`）の既定は `DEFAULT_N_BASE` に揃えた。CSV の列名は
+  `sigma_eff_pct_nbase<N>` と N_base の値を含む（6 の直書きをやめた）
+- `test_sfagg_stats_real.py` は S<3 のルート（shinagawa SW=2 / NE=1 区間）では成分分解・ρ₁ を
+  スキップし、σ_run と `[7] Phase B` のプール推定だけを見る
 
 ---
 

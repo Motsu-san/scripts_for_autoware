@@ -221,6 +221,28 @@ case "$TOPIC_TYPE" in
           /clock
         )
         ;;
+    "speed_scale_estimator_evaluation")
+        # For speed scale estimator evaluation script
+        TOPICS=(
+          /localization/pose_estimator/pose \
+          /localization/pose_estimator/initial_to_result_relative_pose \
+          /localization/kinematic_state \
+          /localization/acceleration \
+          /localization/environment_adaptor/debug/environment_id \
+          /localization/environment_adaptor/debug/longitudinal_scale_factor \
+          /vehicle/status/velocity_status \
+          /vehicle/status/steering_status \
+          /vehicle/status/actuation_status \
+          /sensing/imu/imu_data \
+          /sensing/gnss/pose_with_covariance \
+          /sensing/gnss/fix_velocity \
+          /sensing/speed_scale_estimator/scale_factor \
+          /sensing/speed_scale_estimator/debug_info \
+          /diagnostics \
+          /tf_static \
+          /clock
+        )
+        ;;
     *)
         echo "Error: Unknown TOPIC_TYPE: $TOPIC_TYPE"
         echo "Available types: default, concatenated_only, calibration, lidar-marker_replay, full-sensing_replay, output, output_pose_mean, output_lidar-marker, convergence, occlusion, output_localization_evaluation_scrpts"

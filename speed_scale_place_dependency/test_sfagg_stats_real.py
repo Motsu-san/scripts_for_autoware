@@ -34,7 +34,8 @@ _FAILED: list[str] = []
 
 TARGET_SIGMA_EFF = 2.0e-4        # 目標 0.02%
 DEFAULT_FLOOR = sfst.DEFAULT_SIGMA_RUN_FLOOR
-DEFAULT_N_BASE = 6               # 未決事項 2 の「N≥6 のキャリブレーション走行フェーズ」
+DEFAULT_N_BASE = sfst.DEFAULT_N_BASE   # Phase B で 7 に確定 (既存 7 本がベースライン)
+OLD_N_BASE = 6                          # 未決事項 2 の旧既定。④ の歴史的な検算に使う
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -80,7 +81,41 @@ def main(argv=None) -> int:
     check("全走行の config_fingerprint が一致 (平均してよい集合)", len(fps) == 1,
           f"{len(fps)} 種類: {sorted(str(f)[:8] for f in fps)}")
 
-    # ① run.json → 成分分解が素通しで組める
+    # ① run.json → 成分分解が素通しで組める。**S ≥ 3 のときだけ** (成分分解と ρ₁ は区間の列が
+    # 要る。odaiba_shinagawa の SW=2 区間 / NE=1 区間では意味が無いので、Phase B ではスキップして
+    # [3] σ_run と [7] プール推定だけを見る)
+    few_sections = len(ids) < 3
+    if few_sections:
+        print(f"\n[2] 成分分解 — スキップ (S={len(ids)} < 3。成分分解・ρ₁・S_eff は 9 区間向け)")
+        vc = se = None
+    else:
+        vc, se = _sections_block(runs, ids, w, n)
+
+    # ② σ_run
+    print("\n[3] σ_run")
+    sr = sfst.sigma_run(xs)
+    print(f"      σ̂ (生値) = {100*sr.sigma_run_raw:.4f}%   "
+          f"90%CI [{100*sr.ci_lo:.4f}%, {100*sr.ci_hi:.4f}%]   df={sr.df}")
+    if n < sfst.DEFAULT_MIN_RUNS:
+        check("② N<3 は推定不能として止まる", not sr.estimable, sr.reason)
+    else:
+        check("② N≥3 なので推定可能", sr.estimable, sr.reason or "-")
+        check("floor の張り付き状況が明示される", isinstance(sr.floored, bool),
+              "floor に張り付いている (σ̂ < 0.05%)" if sr.floored else "生値が通っている")
+
+    _phase_b_block(xs, sr, n)
+    if not few_sections:
+        _tail_block(runs, ids, w, n, vc, se)
+
+    print()
+    if _FAILED:
+        print(f"NG {len(_FAILED)} 件: " + ", ".join(_FAILED))
+        return 1
+    print("全項目 OK")
+    return 0
+
+
+def _sections_block(runs, ids, w, n):
     print("\n[2] 成分分解")
     mat, rids, sids = sfst.matrix_from_runs(
         [r["x_hat_by_section"] for r in runs], ids, [r["run_id"] for r in runs])
@@ -94,18 +129,6 @@ def main(argv=None) -> int:
           + (f"  ({vc.reason})" if vc.reason else ""))
     print("      場所効果 b_s [%]: "
           + "  ".join(f"{s}:{100*vc.b_s[s]:+.4f}" for s in sids))
-
-    # ② σ_run
-    print("\n[3] σ_run")
-    sr = sfst.sigma_run(xs)
-    print(f"      σ̂ (生値) = {100*sr.sigma_run_raw:.4f}%   "
-          f"90%CI [{100*sr.ci_lo:.4f}%, {100*sr.ci_hi:.4f}%]   df={sr.df}")
-    if n < sfst.DEFAULT_MIN_RUNS:
-        check("② N<3 は推定不能として止まる", not sr.estimable, sr.reason)
-    else:
-        check("② N≥3 なので推定可能", sr.estimable, sr.reason or "-")
-        check("floor の張り付き状況が明示される", isinstance(sr.floored, bool),
-              "floor に張り付いている (σ̂ < 0.05%)" if sr.floored else "生値が通っている")
 
     # ③ ρ̂₁ とバイアス
     print("\n[4] 空間自己相関")
@@ -123,7 +146,10 @@ def main(argv=None) -> int:
           f"→ 保守 {se.conservative:.3f}")
     check("重み補正 S_eff が 8.4 (設計の実測値)", abs(se.weighted - 8.4) < 0.05,
           f"{se.weighted:.3f}")
+    return vc, se
 
+
+def _phase_b_block(xs, sr, n):
     # ④ 目標 0.02% への到達性
     print("\n[5] 目標 0.02% への到達性")
     print("      sigma_run        N_base   sigma_eff 下限   0.02% に届く N")
@@ -132,21 +158,49 @@ def main(argv=None) -> int:
                        (f"floor    {100*DEFAULT_FLOOR:.4f}%", DEFAULT_FLOOR),
                        ("old floor 0.0500%", 5e-4),
                        ("design   0.0370%", 3.7e-4)):
-        for nb in (DEFAULT_N_BASE, 30, None):
+        for nb in (OLD_N_BASE, DEFAULT_N_BASE, 30, None):
             need = sfst.runs_needed(sig, TARGET_SIGMA_EFF, nb)
             lim = 100 * sig / math.sqrt(nb) if nb else 0.0
             print(f"      {label:16s} {str(nb):>6s}   {lim:9.4f}%       "
                   f"{'届かない' if need is None else f'N={need}'}")
-            if need is None and nb == DEFAULT_N_BASE and sig == 5e-4:
+            if need is None and nb == OLD_N_BASE and sig == 5e-4:
                 hit_unreachable = True
     check("④ 旧既定 floor 0.05% + N_base 6 なら目標 0.02% に到達不能だった",
           hit_unreachable,
-          f"σ_eff の下限 {100*5e-4/math.sqrt(DEFAULT_N_BASE):.4f}% "
+          f"σ_eff の下限 {100*5e-4/math.sqrt(OLD_N_BASE):.4f}% "
           f"> 目標 {100*TARGET_SIGMA_EFF:.4f}%")
     check("④ 現在の既定 floor では実測 σ̂ が floor に張り付かない",
           sr.sigma_run_raw > DEFAULT_FLOOR,
           f"σ̂ {100*sr.sigma_run_raw:.4f}% > floor {100*DEFAULT_FLOOR:.4f}%")
 
+
+    # ⑤ Phase B: プール推定と完了条件 (V-B2 / V-B3)
+    print("\n[7] Phase B — プール σ̂ と完了条件 (N_base = 走行数、判定側 N = 0 の現状値)")
+    srp0 = sfst.sigma_run_pooled(xs, [])
+    check("⑤ 判定側 0 本のプール σ̂ はベースライン単群の std に一致 (V-B2)",
+          abs(srp0.sigma_run_raw - sr.sigma_run_raw) < 1e-15 and srp0.df == sr.df
+          and not srp0.estimable and srp0.n_base == n,
+          f"σ̂ {100*srp0.sigma_run_raw:.4f}%  df={srp0.df}  {srp0.reason}")
+    cn = sfst.c_n(TARGET_SIGMA_EFF, n, n)
+    print(f"      c(N={n}; N_base={n}) = {100*cn:.4f}%   c(inf) = "
+          f"{100*sfst.c_inf(TARGET_SIGMA_EFF, n):.4f}%   "
+          f"CI 上限 {100*srp0.ci_hi:.4f}% → {'合格' if srp0.ci_hi <= cn else '未達'}")
+    need_pt = sfst.runs_needed(sr.sigma_run_raw, TARGET_SIGMA_EFF, n)
+    need_np = sfst.runs_needed_ci(sr.sigma_run_raw, TARGET_SIGMA_EFF, n)
+    need_pl = sfst.runs_needed_ci(sr.sigma_run_raw, TARGET_SIGMA_EFF, n, df_extra=n - 1)
+    print(f"      必要 N: 点推定 {need_pt} / 非プール CI {need_np} / プール CI {need_pl}")
+    check("⑤ CI 版の必要 N は点推定より大きく、プールは非プールより小さい",
+          need_pt is not None and need_np is not None and need_pl is not None
+          and need_pt <= need_pl <= need_np)
+    if n >= 7:
+        k = n - 3
+        srp = sfst.sigma_run_pooled(xs[:k], xs[k:])
+        check(f"⑤ 同一日の {k}+3 分割は等分散 (F ≤ F_crit) で df={n - 2} (V-B3)",
+              srp.estimable and srp.df == n - 2 and srp.f_ok is True and srp.n == 3,
+              f"F={srp.f_ratio:.2f} ≤ {srp.f_crit:.2f}  σ̂_pooled {100*srp.sigma_run_raw:.4f}%")
+
+
+def _tail_block(runs, ids, w, n, vc, se):
     # 代用 SE と律速
     fb = sfst.fallback_sigma_run(
         [runs[0]["x_hat_by_section"][i] for i in ids], w, se.conservative)
@@ -162,12 +216,6 @@ def main(argv=None) -> int:
           + ("  (σ̂_a² < 0 = 走行効果は検出限界以下)"
              if vc.run_effect_below_detection else ""))
 
-    print()
-    if _FAILED:
-        print(f"NG {len(_FAILED)} 件: " + ", ".join(_FAILED))
-        return 1
-    print("全項目 OK")
-    return 0
 
 
 if __name__ == "__main__":

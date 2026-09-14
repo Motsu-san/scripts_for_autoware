@@ -990,6 +990,63 @@ def test_delta_qc(tmp: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# [10] Phase B — `regress_gap` の帯 (meta.qc.regress_gap_band)。warn であって fatal ではない
+# ---------------------------------------------------------------------------
+def test_regress_gap_band(tmp: Path) -> None:
+    print("\n[10] Phase B: regress_gap の帯 (構成ドリフトの検出器)")
+    ss0 = synth_sectionset()
+    tbl = sfagg2.load_passes(write_passes(tmp, synth_rows(ss0, run_id="band"), "band"))
+    pay0 = sfagg2.aggregate_run(tbl, ss0)
+    g = pay0["regress_gap"]
+
+    def band_warns(pay: dict) -> list[str]:
+        # meta.json 無しで回しているので「meta.json が無い」の warn は常に 1 本出る。帯の warn だけを見る
+        return [w for w in pay["warnings"] if "regress_gap" in w]
+
+    check("帯が無ければ run.json の regress_gap_band は None、帯の警告も無い",
+          pay0["regress_gap_band"] is None and band_warns(pay0) == [], str(pay0["warnings"]))
+    check("合成の regress_gap は −0.04% (REGRESS_GAP_FRAC)", abs(g - 100 * REGRESS_GAP_FRAC) < 1e-9,
+          f"{g:+.4f}%")
+
+    def with_band(lo, hi, **extra):
+        ss = synth_sectionset()
+        ss.doc["meta"]["qc"] = {"regress_gap_band": {"lo_pct": lo, "hi_pct": hi, **extra}}
+        return ss
+
+    ss_in = with_band(-0.05, -0.03, baseline_pct=-0.04, source="synthetic")
+    pay_in = sfagg2.aggregate_run(tbl, ss_in)
+    check("帯の内側: 警告なし、記録に inside=True と帯の値が残る",
+          band_warns(pay_in) == [] and pay_in["regress_gap_band"]["inside"] is True
+          and pay_in["regress_gap_band"]["lo_pct"] == -0.05
+          and pay_in["regress_gap_band"]["source"] == "synthetic"
+          and abs(pay_in["regress_gap_band"]["value_pct"] - g) < 1e-12,
+          str(pay_in["regress_gap_band"]))
+    ss_out = with_band(-0.03, -0.02)
+    pay_out = sfagg2.aggregate_run(tbl, ss_out)
+    check("帯の外側: warnings に名指しで出る (構成ドリフトの疑い)",
+          any("regress_gap" in w and "帯" in w and "構成ドリフト" in w for w in pay_out["warnings"])
+          and pay_out["regress_gap_band"]["inside"] is False, str(pay_out["warnings"]))
+    check("帯の外側でも P2 も x̂_run も動かない (warn であって gate ではない)",
+          pay_out["p2_verdict"] is True and pay_out["x_hat_run"] == pay0["x_hat_run"])
+    check("帯の境界は内側 (ベースライン 7 走行の min/max がそのまま通る)",
+          band_warns(sfagg2.aggregate_run(tbl, with_band(g, g))) == [])
+
+    # **fingerprint は動かない。** meta.qc を fatal に入れると帯を引き直すたびに
+    # ベースラインが使えなくなる。ここが Phase B の成立条件 (計画書 §4.1)。
+    check("meta.qc は config_fingerprint を動かさない (fatal 材料に入らない)",
+          pay_in["config_fingerprint"] == pay0["config_fingerprint"] == pay_out["config_fingerprint"]
+          and sfcfg.fatal_materials(ss_in) == sfcfg.fatal_materials(ss0),
+          pay0["config_fingerprint"][:16])
+    check("meta.qc は geometry_sha256 も動かさない", ss_in.geometry_sha256 == ss0.geometry_sha256)
+
+    # 壊れた帯は集計の前に止める (黙って素通りさせない)
+    raises("lo/hi が無い帯は AggregateError", lambda: sfagg2.aggregate_run(tbl, with_band(None, -0.02)),
+           "lo_pct / hi_pct")
+    raises("lo > hi の帯は AggregateError", lambda: sfagg2.aggregate_run(tbl, with_band(-0.02, -0.05)),
+           "不正")
+
+
+# ---------------------------------------------------------------------------
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="sfagg_aggregate_"))
     try:
@@ -1002,6 +1059,7 @@ def main() -> int:
         test_stage1_consistency(tmp)
         test_cli(tmp)
         test_delta_qc(tmp)
+        test_regress_gap_band(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

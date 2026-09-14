@@ -250,6 +250,17 @@ meta:
     # (sf_delta_identity.py lag。独立な 4 経路 45.7 / 45.9 / 44.9 / 52.0 ms が一致)。
     # 別の車両・別日の構成ではこの値を流用せず、測り直してから書くこと。
     delta_ms: 45.9
+  # Phase B (2026-09-14): 運用 QC。**fingerprint の材料には入らない** (meta.qc は warn バケツ)。
+  qc:
+    # regress_gap = (x_hat_regress − x_hat_regress_arc)/x_hat_regress_arc [%] の走行ごとの帯。
+    # 分子の流儀の差 (投影 − 弧長) でルート固有。弧長膨張バイアスは localization 構成が変わると
+    # 動き、差分判定で相殺しないので、この帯から外れたら「構成が動いた」印 (Phase B 計画書 §2.6)。
+    # 帯はベースライン 7 走行の観測範囲を 4 桁目で外側に丸めたもの。外れは warn (ハードゲートにしない)。
+    regress_gap_band:
+      lo_pct: -0.0669
+      hi_pct: -0.0222
+      baseline_pct: -0.04
+      source: runs_ne53_pa (odaiba_shinagawa NE / 2026-07-23 / 7 走行 / fingerprint 7b4abf21034c)
 sections:
 - section_id: sf_101
   lanelet_ids:

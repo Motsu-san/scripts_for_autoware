@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "kind": "sf_baseline",
+  "label": "ne",
+  "created_at": "2026-09-14T11:25:54+09:00",
+  "note": "Phase B §2.1: 既存走行を x̂_base のベースライン群として凍結。台帳 (Phase D #9 ledger.py) ができたら decision 行に移す",
+  "n_base": 7,
+  "x_hat_base": 0.9948525419918571,
+  "s_base": 0.00023950870673357085,
+  "s_base_ci": [
+    0.00016533191322442797,
+    0.00045876175502134896
+  ],
+  "ci_level": 0.9,
+  "x_hat_runs": {
+    "114350": 0.994710074303,
+    "121127": 0.994646257809,
+    "124436": 0.994647142916,
+    "141716": 0.995331807093,
+    "144447": 0.994947872545,
+    "152009": 0.994833499428,
+    "163000": 0.994851139849
+  },
+  "run_ids": [
+    "114350",
+    "121127",
+    "124436",
+    "141716",
+    "144447",
+    "152009",
+    "163000"
+  ],
+  "dates": [
+    "2026-07-23"
+  ],
+  "run_dates": {
+    "114350": "2026-07-23",
+    "121127": "2026-07-23",
+    "124436": "2026-07-23",
+    "141716": "2026-07-23",
+    "144447": "2026-07-23",
+    "152009": "2026-07-23",
+    "163000": "2026-07-23"
+  },
+  "estimator": "regress_arc",
+  "config_fingerprint": "7b4abf21034cd692bb9753e9ef40113712bb077651d970c264cf099fd6c4ca9e",
+  "group_key": "7b4abf21034cd692bb9753e9ef40113712bb077651d970c264cf099fd6c4ca9e@regress_arc",
+  "sections_used": [
+    "sf_101"
+  ],
+  "weights": {
+    "sf_101": 1.0
+  },
+  "delta_ms": 45.9,
+  "map_sha256": "6a623de7ef435fbc36ef6ff7045a462ac1d17226f6e91f2b1a4aa930654da79b",
+  "sections_geometry_sha256": "1abb301f8b4879c9b6cb426851fae121ac8f19dbbcfef1bdcd88b5fd84db409c",
+  "regress_gap_pct": {
+    "mean": -0.03994706779853796,
+    "min": -0.06686174536495063,
+    "max": -0.02226519775694581,
+    "n": 7
+  },
+  "sources": [
+    {
+      "run_json": "114350.run.json",
+      "sha256": "766ae0118c6169d80a5c6642707d74dc625bbae60219cc2ea4971ed685985e50",
+      "stage1_tool_version": "31e6ca7d2df3c108642da409a5497c95fa7c8b08615ca52a504c3fc4bd9530fb"
+    },
+    {
+      "run_json": "121127.run.json",
+      "sha256": "7c68f5e579ee8bbd4d7dbc32fe75d12e002be738364a88b11b3754f7feb69913",
+      "stage1_tool_version": "31e6ca7d2df3c108642da409a5497c95fa7c8b08615ca52a504c3fc4bd9530fb"
+    },
+    {
+      "run_json": "124436.run.json",
+      "sha256": "2cac66c32aa4b9a48b0af892cc75b09e370c593c2828cc6ed6b420af0f712e5d",
+      "stage1_tool_version": "31e6ca7d2df3c108642da409a5497c95fa7c8b08615ca52a504c3fc4bd9530fb"
+    },
+    {
+      "run_json": "141716.run.json",
+      "sha256": "cb9b87754b3d96872b0dd6fa156d373189d634b2c12703b925ada1c75730dbad",
+      "stage1_tool_version": "31e6ca7d2df3c108642da409a5497c95fa7c8b08615ca52a504c3fc4bd9530fb"
+    },
+    {
+      "run_json": "144447.run.json",
+      "sha256": "19e7024b58edacf128042e66c3668dc95de6a2a0b086b8a2188fa006b87eaa8f",
+      "stage1_tool_version": "31e6ca7d2df3c108642da409a5497c95fa7c8b08615ca52a504c3fc4bd9530fb"
+    },
+    {
+      "run_json": "152009.run.json",
+      "sha256": "a8302794d64d86b1a9323a723870aa28147f43ebea022c328484e10234cf9399",
+      "stage1_tool_version": "31e6ca7d2df3c108642da409a5497c95fa7c8b08615ca52a504c3fc4bd9530fb"
+    },
+    {
+      "run_json": "163000.run.json",
+      "sha256": "2f261dd955f7496b1b43a646f10ee427c6cd28d22675a9c582fe5c6c5d100c6f",
+      "stage1_tool_version": "31e6ca7d2df3c108642da409a5497c95fa7c8b08615ca52a504c3fc4bd9530fb"
+    }
+  ]
+}

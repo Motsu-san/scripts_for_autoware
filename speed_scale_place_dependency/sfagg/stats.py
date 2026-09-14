@@ -33,7 +33,10 @@ from sfagg import stats as sfst
 sr = sfst.sigma_run([0.997044, 0.996818, ...], floor=0.0005, min_runs=3)
 sr.estimable, sr.sigma_run, sr.ci, sr.floored
 
-se = sfst.sigma_eff(sr.sigma_run, n=7, n_base=6)      # σ̂_run·sqrt(1/N + 1/N_base)
+se = sfst.sigma_eff(sr.sigma_run, n=7, n_base=7)      # σ̂_run·sqrt(1/N + 1/N_base)
+srp = sfst.sigma_run_pooled(x_base, x_cur)          # Phase B: ベースライン群とプール (df=N_base+N−2)
+srp.ci_hi <= sfst.c_n(2e-4, srp.n, srp.n_base)     # 完了条件「CI 上限 ≤ 許容上限 c(N)」
+sfst.runs_needed_ci(srp.sigma_run, 2e-4, srp.n_base, df_extra=srp.n_base - 1)
 vc = sfst.variance_components(mat, run_ids, section_ids)   # σ̂_a / σ̂_e / b_s / a_r
 sf = sfst.s_eff(weights, resid_by_section=vc.resid_section_order())
 sfst.bottleneck(vc.sigma_a, vc.sigma_e, sf.conservative)
@@ -79,6 +82,15 @@ DEFAULT_MIN_RUNS = 3
 DEFAULT_SIGMA_RUN_FLOOR = 1e-5       # 0.001%
 DEFAULT_CI_LEVEL = 0.90
 DEFAULT_K = 2.0
+# ベースライン走行数 N_base の既定。**Phase B (2026-09-14) で 7 に確定**:
+# odaiba_shinagawa / 2026-07-23 の既存 7 本 (Phase A 構成で再抽出済) を群ごとに
+# ベースラインとし、新規走行は全部判定側 N に回す。設計の未決事項 2 の「N≥6」は
+# 既定値であって最適値ではなく、N_base を上げる効きは N_base ≃ N で飽和する
+# (ロードマップ §5.3)。実体は `baseline_<dir>.json` の `n_base` で、ここは
+# それが無いときのフォールバックと、表の計算 (sf_window_sensitivity) の既定。
+DEFAULT_N_BASE = 7
+# プール分散の等分散検定 (F 比) の水準。片側 95%。
+DEFAULT_F_LEVEL = 0.95
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +290,93 @@ def sigma_ci(s: float, df: int, level: float = DEFAULT_CI_LEVEL) -> tuple[float,
     return (float(s * math.sqrt(df / hi_q)), float(s * math.sqrt(df / lo_q)))
 
 
+def f_up(df: int, ci_level: float = DEFAULT_CI_LEVEL) -> float:
+    """σ̂ の両側 CI の上側係数 f_up(df) = √(df / χ²_{α/2}(df))。`sigma_ci` の hi/s。
+
+    df=6 で 1.915、df=12 で 1.515、df=20 で 1.358。Phase B の判定条件
+    「σ̂·f_up(df) ≤ c(N)」の左辺の係数 (ロードマップ §5.2)。
+    """
+    if df < 1:
+        return float("nan")
+    return float(math.sqrt(df / chi2_ppf((1.0 - ci_level) / 2.0, df)))
+
+
+# ---------------------------------------------------------------------------
+# F 分布の分位 (scipy 不使用)。プール分散の等分散検定に使う
+# ---------------------------------------------------------------------------
+def _betacf(a: float, b: float, x: float) -> float:
+    """正則化不完全ベータの連分数 (Numerical Recipes `betacf`)。"""
+    tiny = 1e-300
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 400):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / (c if abs(c) > tiny else tiny)
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / (c if abs(c) > tiny else tiny)
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < 1e-15:
+            break
+    return h
+
+
+def betainc(a: float, b: float, x: float) -> float:
+    """正則化不完全ベータ I_x(a, b)。x<(a+1)/(a+b+2) で直接、それ以外は対称性で。"""
+    if a <= 0 or b <= 0:
+        raise StatsError(f"betainc: a, b は正でなければならない: {a}, {b}")
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    lbeta = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+    front = math.exp(lbeta + a * math.log(x) + b * math.log(1.0 - x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return float(front * _betacf(a, b, x) / a)
+    return float(1.0 - front * _betacf(b, a, 1.0 - x) / b)
+
+
+def f_cdf(x: float, df1: int, df2: int) -> float:
+    """F(df1, df2) の CDF = I_{df1·x/(df1·x+df2)}(df1/2, df2/2)。"""
+    if df1 < 1 or df2 < 1:
+        raise StatsError(f"f_cdf: 自由度は正でなければならない: {df1}, {df2}")
+    if x <= 0.0:
+        return 0.0
+    return betainc(0.5 * df1, 0.5 * df2, df1 * x / (df1 * x + df2))
+
+
+def f_ppf(p: float, df1: int, df2: int) -> float:
+    """F(df1, df2) の分位。二分法 (単調なので確実。呼ばれるのは走行ごと 1 回)。
+
+    検算値 (R `qf`): F_{0.95}(4, 6) = 4.5337、F_{0.95}(6, 6) = 4.2839、
+    F_{0.95}(2, 6) = 5.1433。`test_sfagg_stats.py` が固定している。
+    """
+    if not 0.0 < p < 1.0:
+        raise StatsError(f"f_ppf: p は開区間 (0,1) でなければならない: {p}")
+    lo, hi = 0.0, 1.0
+    while f_cdf(hi, df1, df2) < p:
+        hi *= 2.0
+        if hi > 1e12:
+            return float("inf")
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if f_cdf(mid, df1, df2) < p:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo <= 1e-12 * max(1.0, hi):
+            break
+    return float(0.5 * (lo + hi))
+
+
 # ---------------------------------------------------------------------------
 # σ_run の一次推定
 # ---------------------------------------------------------------------------
@@ -299,22 +398,43 @@ class SigmaRun:
     df: int
     floored: bool                         # floor に持ち上げられたか
     estimable: bool
-    source: str                           # "runs" / "fallback_sections" / "none"
+    source: str                           # "runs" / "fallback_sections" / "none" / "pooled"
     reason: str = ""
+    # --- プール推定 (`sigma_run_pooled`, Phase B) のときだけ意味を持つ ---
+    # `n` は **判定側 N** (c(N) と σ_eff に入る本数)。df はプールの自由度
+    # N_base + N − 2 で、`n − 1` ではない。
+    n_base: int = 0
+    x_bar_base: float = float("nan")
+    s_base: float = float("nan")          # ベースライン群の std(ddof=1)
+    s_cur: float = float("nan")           # 判定群の std(ddof=1)
+    f_ratio: float = float("nan")         # s_cur² / s_base²
+    f_crit: float = float("nan")          # F_{f_level}(N−1, N_base−1)
+    f_level: float = float("nan")
+    f_ok: Optional[bool] = None           # F ≤ F_crit (等分散が破れていない)
 
     @property
     def ci(self) -> tuple[float, float]:
         return (self.ci_lo, self.ci_hi)
 
+    @property
+    def pooled(self) -> bool:
+        return self.source == "pooled"
+
     def as_dict(self) -> dict:
         def j(v):
             return None if isinstance(v, float) and not np.isfinite(v) else v
-        return {"n": self.n, "x_bar": j(self.x_bar),
-                "sigma_run": j(self.sigma_run), "sigma_run_raw": j(self.sigma_run_raw),
-                "sigma_run_ci_lo": j(self.ci_lo), "sigma_run_ci_hi": j(self.ci_hi),
-                "ci_level": self.ci_level, "df": self.df, "floored": self.floored,
-                "estimable": self.estimable, "source": self.source,
-                "reason": self.reason}
+        out = {"n": self.n, "x_bar": j(self.x_bar),
+               "sigma_run": j(self.sigma_run), "sigma_run_raw": j(self.sigma_run_raw),
+               "sigma_run_ci_lo": j(self.ci_lo), "sigma_run_ci_hi": j(self.ci_hi),
+               "ci_level": self.ci_level, "df": self.df, "floored": self.floored,
+               "estimable": self.estimable, "source": self.source,
+               "reason": self.reason}
+        if self.pooled:
+            out.update({"n_base": self.n_base, "x_bar_base": j(self.x_bar_base),
+                        "s_base": j(self.s_base), "s_cur": j(self.s_cur),
+                        "f_ratio": j(self.f_ratio), "f_crit": j(self.f_crit),
+                        "f_level": j(self.f_level), "f_ok": self.f_ok})
+        return out
 
 
 def sigma_run(x_hat_runs: Sequence[float],
@@ -407,6 +527,131 @@ def runs_needed(sigma_run_value: float, target: float,
         return None
     for n in range(1, n_max + 1):
         if sigma_eff(sigma_run_value, n, n_base) <= target:
+            return n
+    return None
+
+
+def _finite(xs: Sequence[float]) -> np.ndarray:
+    x = np.asarray([v for v in xs if v is not None], float)
+    return x[np.isfinite(x)]
+
+
+def sigma_run_pooled(x_base: Sequence[float], x_cur: Sequence[float],
+                     *,
+                     floor: float = DEFAULT_SIGMA_RUN_FLOOR,
+                     min_runs: int = DEFAULT_MIN_RUNS,
+                     ci_level: float = DEFAULT_CI_LEVEL,
+                     f_level: float = DEFAULT_F_LEVEL) -> SigmaRun:
+    """ベースライン群と判定群の分散をプールした σ̂_run (Phase B §2.2)。
+
+        σ̂² = [ (N_base−1)·s_base² + (N−1)·s_cur² ] / (N_base + N − 2)
+        df  = N_base + N − 2
+
+    二標本 t の標準形。**平均は違ってよい** (Δ が本物でも σ̂ は汚れない) が
+    **分散は同じ**と仮定する。その仮定の検査が F = s_cur²/s_base² で、
+    F > F_{f_level}(N−1, N_base−1) なら判定群のほうがばらついている
+    (= 日間変動が入った印)。`f_ok=False` のときはプールせず判定群だけの
+    `sigma_run(x_cur)` で読み、Phase C の判定材料にすること —— この関数は
+    **判断せず値を出すだけ** (`sigma_run()` と同じ層の約束)。
+
+    `n` は判定側 N。`estimable` は **N ≥ min_runs** を要求する (プールの df が
+    足りていても、s_cur 自体が意味を持たない本数では判定に使わない)。
+    N=0 / 1 でもベースライン群だけの σ̂ と CI は出す (df = N_base−1): Phase B
+    着手前の「現状値」がこの形で出る (V-B2)。
+    """
+    xb, xc = _finite(x_base), _finite(x_cur)
+    nb, nc = int(xb.size), int(xc.size)
+    nan = float("nan")
+    x_bar_base = float(xb.mean()) if nb else nan
+    x_bar = float(xc.mean()) if nc else nan
+    s_b = float(xb.std(ddof=1)) if nb >= 2 else nan
+    s_c = float(xc.std(ddof=1)) if nc >= 2 else nan
+
+    num, df = 0.0, 0
+    if nb >= 2:
+        num += (nb - 1) * s_b * s_b
+        df += nb - 1
+    if nc >= 2:
+        num += (nc - 1) * s_c * s_c
+        df += nc - 1
+    if df < 1:
+        return SigmaRun(n=nc, x_bar=x_bar, sigma_run=nan, sigma_run_raw=nan,
+                        ci_lo=nan, ci_hi=nan, ci_level=ci_level, df=0,
+                        floored=False, estimable=False, source="pooled",
+                        reason=f"N_base={nb} / N={nc} では分散を 1 つも作れない",
+                        n_base=nb, x_bar_base=x_bar_base, s_base=s_b, s_cur=s_c,
+                        f_level=f_level)
+    raw = float(math.sqrt(num / df))
+    lo, hi = sigma_ci(raw, df, ci_level)
+
+    f_ratio, f_crit, f_ok = nan, nan, None
+    if nb >= 2 and nc >= 2 and s_b > 0:
+        f_ratio = float((s_c * s_c) / (s_b * s_b))
+        f_crit = f_ppf(f_level, nc - 1, nb - 1)
+        f_ok = bool(f_ratio <= f_crit)
+
+    if nc < min_runs:
+        return SigmaRun(n=nc, x_bar=x_bar, sigma_run=nan, sigma_run_raw=raw,
+                        ci_lo=lo, ci_hi=hi, ci_level=ci_level, df=df,
+                        floored=False, estimable=False, source="pooled",
+                        reason=(f"判定側 N={nc} < min_runs={min_runs}: σ̂ と CI は出すが "
+                                f"判定には使わない (df={df} はベースライン由来)"),
+                        n_base=nb, x_bar_base=x_bar_base, s_base=s_b, s_cur=s_c,
+                        f_ratio=f_ratio, f_crit=f_crit, f_level=f_level, f_ok=f_ok)
+
+    floored = raw < floor
+    reason = f"σ̂ {raw:.3e} が floor {floor:.3e} を下回ったので floor を採用" if floored else ""
+    if f_ok is False:
+        reason = (reason + "; " if reason else "") + (
+            f"F={f_ratio:.2f} > F_crit={f_crit:.2f}: 判定群の分散がベースラインより大きい "
+            "(等分散が破れている。プールせず判定群のみで読むこと)")
+    return SigmaRun(n=nc, x_bar=x_bar, sigma_run=max(raw, floor), sigma_run_raw=raw,
+                    ci_lo=lo, ci_hi=hi, ci_level=ci_level, df=df, floored=floored,
+                    estimable=True, source="pooled", reason=reason,
+                    n_base=nb, x_bar_base=x_bar_base, s_base=s_b, s_cur=s_c,
+                    f_ratio=f_ratio, f_crit=f_crit, f_level=f_level, f_ok=f_ok)
+
+
+def c_n(target: float, n: int, n_base: Optional[int] = None) -> float:
+    """許容上限 c(N) = target / √(1/N + 1/N_base)。その N で σ_eff ≤ target を満たせる σ_run の上限。
+
+    N_base=None は「ベースラインが誤差ゼロの定数」= 1/N_base 項を落とす。
+    """
+    if n < 1 or target <= 0:
+        return float("nan")
+    return float(target / math.sqrt(1.0 / n + (1.0 / n_base if n_base else 0.0)))
+
+
+def c_inf(target: float, n_base: Optional[int] = None) -> float:
+    """到達限界 c(∞) = target·√N_base。N をいくら積んでも σ_eff ≤ target に届かなくなる境界。"""
+    if target <= 0:
+        return float("nan")
+    return float(target * math.sqrt(n_base)) if n_base else float("inf")
+
+
+def runs_needed_ci(sigma_run_value: float, target: float,
+                   n_base: Optional[int] = None, *,
+                   df_extra: int = 0, ci_level: float = DEFAULT_CI_LEVEL,
+                   n_max: int = 1000) -> Optional[int]:
+    """σ̂ の CI 上限でも σ_eff ≤ target になる最小の N (Phase B の完了条件)。
+
+        σ̂ · f_up(N − 1 + df_extra) ≤ c(N)
+
+    `runs_needed()` は点推定 (σ̂ そのもの) で、これはその CI 版。**4〜5 倍違う**
+    (ロードマップ §5.2)。`df_extra` はプール推定でベースライン群から持ち込む自由度
+    (= N_base − 1)。非プールなら 0。
+
+    σ̂ ≥ c(∞) なら f_up > 1 なので何本積んでも届かない → None。
+    """
+    if not np.isfinite(sigma_run_value) or sigma_run_value <= 0 or target <= 0:
+        return None
+    if n_base and sigma_run_value >= c_inf(target, n_base):
+        return None
+    for n in range(1, n_max + 1):
+        df = n - 1 + df_extra
+        if df < 1:
+            continue
+        if sigma_run_value * f_up(df, ci_level) <= c_n(target, n, n_base):
             return n
     return None
 

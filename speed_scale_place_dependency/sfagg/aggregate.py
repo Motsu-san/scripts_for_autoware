@@ -811,6 +811,61 @@ def delta_qc(tbl: PassTable, ss: sfsec.SectionSet, rv: RunValue,
 # ---------------------------------------------------------------------------
 # V7 — カバレッジ由来項が構造的にゼロ
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# `regress_gap` の帯 (Phase B §2.6)。構成ドリフトの検出器 —— **warn であって fatal ではない**
+# ---------------------------------------------------------------------------
+# `regress_gap` = (x̂_regress − x̂_regress_arc)/x̂_regress_arc [%]。分子の流儀の差
+# (投影 s_along − 弧長 Σ‖Δp‖) で、**ルート固有の定数**。弧長膨張バイアス σ_perp²/(2d) は
+# localization 構成 (NDT ノイズ・pose レート) が変われば動き、差分判定で相殺しないので、
+# ベースライン取得時の帯からの逸脱が「構成が動いた」唯一の印になる (ロードマップ §7-1)。
+#
+# 帯は sections.yaml の `meta.qc.regress_gap_band` に置く。**`meta.qc` は fingerprint の
+# 材料に入れない**: fatal に入れると帯を引き直すたびに fingerprint が割れてベースラインが
+# 使えなくなる。帯自体は 07-23 の 7 走行の観測範囲で切ってあり、日をまたぐと正常でも
+# 少し広がりうるので、外れたら「足す前に原因を見る」止まり (ハードゲートにしない)。
+def regress_gap_band(ss: sfsec.SectionSet) -> Optional[dict]:
+    """`meta.qc.regress_gap_band` を `{lo_pct, hi_pct, baseline_pct?, source?}` で返す。無ければ None。"""
+    qc = ss.meta.get("qc") or {}
+    band = qc.get("regress_gap_band") if isinstance(qc, dict) else None
+    if not isinstance(band, dict):
+        return None
+    try:
+        lo, hi = float(band["lo_pct"]), float(band["hi_pct"])
+    except (KeyError, TypeError, ValueError) as e:
+        raise AggregateError(
+            f"sections.yaml の meta.qc.regress_gap_band に lo_pct / hi_pct が無い: {band!r}") from e
+    if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
+        raise AggregateError(f"meta.qc.regress_gap_band の帯が不正: lo_pct={lo} hi_pct={hi}")
+    out = {"lo_pct": lo, "hi_pct": hi}
+    if band.get("baseline_pct") is not None:
+        out["baseline_pct"] = float(band["baseline_pct"])
+    if band.get("source") is not None:
+        out["source"] = str(band["source"])
+    return out
+
+
+def check_regress_gap_band(rv: RunValue, ss: sfsec.SectionSet
+                           ) -> tuple[Optional[str], Optional[dict]]:
+    """走行の `regress_gap` が帯の内側か。`(警告文 or None, run.json に残す記録 or None)`。"""
+    band = regress_gap_band(ss)
+    if band is None:
+        return None, None
+    g = rv.regress_gap
+    rec = dict(band)
+    rec["value_pct"] = _jsonable(g)
+    if g is None or not math.isfinite(g):
+        rec["inside"] = None
+        return None, rec
+    inside = band["lo_pct"] <= g <= band["hi_pct"]
+    rec["inside"] = bool(inside)
+    if inside:
+        return None, rec
+    return (f"regress_gap {g:+.4f}% がベースラインの帯 "
+            f"[{band['lo_pct']:+.4f}, {band['hi_pct']:+.4f}]% の外。"
+            "構成ドリフト (NDT ノイズ / pose レート / 走り方) の疑い。"
+            "判定群に足す前に原因を見ること (Phase B §2.6)"), rec
+
+
 def assert_full_coverage(sections_used: Sequence[str], ss: sfsec.SectionSet) -> None:
     """採用する走行は必ず全区間を使っていることのアサート (V7 の run 内)。
 
@@ -989,6 +1044,10 @@ def aggregate_run(tbl: PassTable, ss: sfsec.SectionSet,
         assert_full_coverage(rv.sections_used, ss)
 
     warns, stage1 = stage1_consistency(tbl, ss, params, meta)
+    # Phase B: 構成ドリフトの検出器。warn バケツ (fingerprint は動かさない)。
+    band_warn, band_rec = check_regress_gap_band(rv, ss)
+    if band_warn:
+        warns.append(band_warn)
 
     # 実装 #7。fatal バケツは sections.yaml + 使った閾値から Stage 2 が自分で
     # 作り直すので、`--no-meta` でも Stage 1 と同じ digest が出る。
@@ -1013,6 +1072,8 @@ def aggregate_run(tbl: PassTable, ss: sfsec.SectionSet,
         # --- 走行代表値 ---
         **rv.as_dict(),
         "x_hat_by_section": _jsonable(rv.x_hat_by_section),
+        # Phase B: `regress_gap` の帯チェック (sections.yaml `meta.qc.regress_gap_band`)。帯が無ければ None
+        "regress_gap_band": band_rec,
         "coverage_min": _jsonable(p2.extreme("coverage", "min")),
         "n_passes": p2.n_passes,
         "n_sections": len(ss),

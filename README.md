@@ -15,6 +15,7 @@ rosbag を再生した Localization のリプレイ・評価、NDT 姿勢のば�
 | [`measure_ndt_pose_mean/`](measure_ndt_pose_mean/) | direct NDT を複数回実行し、姿勢の平均・ばらつきを測定するツール |
 | [`compare_mean_pose/`](compare_mean_pose/) | 測定した平均姿勢 YAML 同士を比較 |
 | [`fine_tune_odom_calibration/`](fine_tune_odom_calibration/) | rosbag からオドメトリ(車速・角速度)較正値を推定・適用 |
+| [`speed_scale_place_dependency/`](speed_scale_place_dependency/README.md) | 推定車速 SF の場所依存性を XY 地図上で可視化し、走行間再現性で定量化 |
 | [`cpp/ndt_direct_measure/`](cpp/ndt_direct_measure/) | direct NDT align を直接実行する C++ パッケージ(上記測定ツールが利用) |
 | [`py/`](py/) | rosbag / 点群 / 診断まわりの Python ユーティリティ群 |
 | [`sh/`](sh/) | rosbag マージ・再生・DLR 実行・ビルドなどの補助シェルスクリプト群 |
@@ -45,6 +46,12 @@ rosbag を再生した Localization のリプレイ・評価、NDT 姿勢のば�
 | ツール | 説明 |
 |--------|------|
 | [`fine_tune_odom_calibration/`](fine_tune_odom_calibration/) | rosbag から車速係数・角速度オフセット等を推定し設定へ適用 |
+
+### 車速 SF の場所依存性解析
+
+| ツール | 説明 |
+|--------|------|
+| [`speed_scale_place_dependency/`](speed_scale_place_dependency/README.md) | `autoware_speed_scale_estimator` の推定 SF を XY 地図に描き、2 走行の一致度 (ICC・置換検定) で場所固定性を検定。交絡因子回帰・空間相関長 L_corr・`v_wheel` サンプリング不整合の検証まで、1 ファイルのインタラクティブ HTML に出力 |
 
 ### rosbag ユーティリティ(`py/`, `sh/`)
 

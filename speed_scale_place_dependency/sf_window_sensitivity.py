@@ -991,17 +991,22 @@ def mode_groupest(rs: RunSet, estimators: Sequence[str], deltas: Sequence[Option
     print("        窓くじ% は x̄ の窓位置ばらつき = 絶対 SF の不確かさ（N では下がらない）。")
 
 
-def write_csv(path: Path, results: Sequence[WindowResult], label: str) -> None:
+def write_csv(path: Path, results: Sequence[WindowResult], label: str,
+              nbase: Optional[int] = sfstats.DEFAULT_N_BASE,
+              target: float = 2e-4) -> None:
+    # N_base は直書きしない (Phase B で 6 → 7 に変わった)。列名に値を入れて、
+    # 後から読む人がどの N_base で出した σ_eff か分かるようにする。
+    tag = f"nbase{nbase}" if nbase else "nbase_none"
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["group", "window", "total_span_m", "n_runs", "n_dropped",
                     "x_bar", "x_bar_minus1_pct", "sigma_run_pct",
                     "sigma_run_ci_lo_pct", "sigma_run_ci_hi_pct",
-                    "sigma_eff_pct_nbase6", "runs_needed_002",
+                    f"sigma_eff_pct_{tag}", f"runs_needed_{int(round(target * 1e4)):03d}",
                     "mean_dv_over_D", "min_v_min", "mean_arc_chord_pct"])
         for r in results:
-            se = sfstats.sigma_eff(r.sigma.sigma_run_raw, r.sigma.n, 6)
-            rn = sfstats.runs_needed(r.sigma.sigma_run_raw, 2e-4, 6)
+            se = sfstats.sigma_eff(r.sigma.sigma_run_raw, r.sigma.n, nbase)
+            rn = sfstats.runs_needed(r.sigma.sigma_run_raw, target, nbase)
             w.writerow([label, r.name, f"{r.total_span:.3f}", r.sigma.n, r.n_dropped,
                         f"{r.x_bar:.8f}", f"{pct(r.x_bar - 1):.5f}",
                         f"{r.sigma.sigma_run_raw * 100:.5f}",
@@ -1055,8 +1060,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--min-n", type=int, default=3,
                     help="groupest で σ_run を出す最小走行数。N=2 のデータでは 2 にする"
                          "（df=1 になるので単独の値としては読めない）")
-    ap.add_argument("--n-base", type=int, default=6,
-                    help="runs_needed の N_base（0 で None 扱い）")
+    ap.add_argument("--n-base", type=int, default=sfstats.DEFAULT_N_BASE,
+                    help="runs_needed の N_base（0 で None 扱い。既定は sfagg.stats.DEFAULT_N_BASE = "
+                         "Phase B で確定した 7）")
     ap.add_argument("--target", type=float, default=2e-4,
                     help="runs_needed の目標デッドバンド（相対量。既定 0.02%%）")
     ap.add_argument("-o", "--out-csv", type=Path, default=None)
@@ -1116,7 +1122,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         mode_pair(rs, pa, pb, a.delta_ms)
 
     if a.out_csv and results:
-        write_csv(a.out_csv, results, rs.label)
+        write_csv(a.out_csv, results, rs.label, a.n_base or None, a.target)
     return 0
 
 

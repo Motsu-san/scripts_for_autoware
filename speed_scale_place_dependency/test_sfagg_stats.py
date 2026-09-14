@@ -276,6 +276,115 @@ def test_sigma_eff() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 3b. Phase B — プール σ̂ / F 分位 / c(N) / CI 版の必要 N
+# ---------------------------------------------------------------------------
+def test_phase_b() -> None:
+    print("\n[3b] Phase B: プール σ̂ と完了条件")
+
+    # F 分位 (R qf の値)。scipy 不使用の不完全ベータで出す
+    for (d1, d2), want in (((4, 6), 4.5337), ((6, 6), 4.2839), ((2, 6), 5.1433),
+                           ((1, 1), 161.4476), ((10, 20), 2.3479)):
+        got = sfst.f_ppf(0.95, d1, d2)
+        check(f"F_0.95({d1},{d2}) = {want}", abs(got - want) < 2e-4 * want, f"{got:.4f}")
+    check("F の CDF と分位が往復する", abs(sfst.f_cdf(sfst.f_ppf(0.9, 5, 7), 5, 7) - 0.9) < 1e-9)
+    check("不完全ベータの端点", sfst.betainc(2.0, 3.0, 0.0) == 0.0 and sfst.betainc(2.0, 3.0, 1.0) == 1.0)
+    check("I_x(1,1) = x", abs(sfst.betainc(1.0, 1.0, 0.37) - 0.37) < 1e-12)
+
+    # 既定 N_base は Phase B で 7
+    check("DEFAULT_N_BASE = 7 (Phase B の確定値)", sfst.DEFAULT_N_BASE == 7)
+
+    # c(N) / c(∞)
+    check("c(7; 6) = 0.0359%", abs(100 * sfst.c_n(2e-4, 7, 6) - 0.0359) < 5e-5,
+          f"{100*sfst.c_n(2e-4, 7, 6):.4f}%")
+    check("c(7; 7) = 0.0374%", abs(100 * sfst.c_n(2e-4, 7, 7) - 0.0374) < 5e-5,
+          f"{100*sfst.c_n(2e-4, 7, 7):.4f}%")
+    check("c(∞; 7) = 0.0529%", abs(100 * sfst.c_inf(2e-4, 7) - 0.0529) < 5e-5)
+    check("c(∞; None) は無限", math.isinf(sfst.c_inf(2e-4, None)))
+    check("f_up(6) = 1.915 (sigma_ci の hi/s と同じ)",
+          abs(sfst.f_up(6) - 1.915) < 1e-3
+          and abs(sfst.f_up(6) - sfst.sigma_ci(1.0, 6)[1]) < 1e-15, f"{sfst.f_up(6):.4f}")
+
+    # プール σ̂: 等分散の合成。平均差があっても σ̂ は汚れない
+    rng = np.random.default_rng(20260914)
+
+    def draw(mean: float, sd: float, n: int) -> np.ndarray:
+        # 標本 std を **ちょうど sd** に揃える (N=7 の乱数だと分散比が偶然 10 倍を超えることがあり、
+        # 「等分散なのに f_ok=False」の偽陽性で検定の spec が読めなくなる)。
+        z = rng.normal(0.0, 1.0, n)
+        return mean + sd * (z - z.mean()) / z.std(ddof=1)
+
+    base = draw(0.9977, 2.6e-4, 7)
+    cur = draw(0.9967, 2.6e-4, 9)                       # Δ = −0.1% (摩耗ドリフト相当)
+    srp = sfst.sigma_run_pooled(base, cur)
+    sb, sc = float(np.std(base, ddof=1)), float(np.std(cur, ddof=1))
+    want = math.sqrt((6 * sb * sb + 8 * sc * sc) / 14)
+    check("σ̂² = [(N_base−1)s_b² + (N−1)s_c²]/(N_base+N−2)",
+          abs(srp.sigma_run_raw - want) < 1e-15, f"{100*want:.4f}%")
+    check("df = N_base + N − 2 = 14", srp.df == 14)
+    check("n は判定側 N (=9)、n_base は 7", srp.n == 9 and srp.n_base == 7)
+    check("平均差 Δ は σ̂ に入らない (x̄ は群ごとに出る)",
+          abs(srp.x_bar - float(cur.mean())) < 1e-15
+          and abs(srp.x_bar_base - float(base.mean())) < 1e-15
+          and abs(srp.x_bar - srp.x_bar_base + 1e-3) < 5e-4)
+    check("estimable / source=pooled", srp.estimable and srp.pooled)
+    check("F 比 = s_c²/s_b²、F_crit = F_0.95(8, 6)",
+          abs(srp.f_ratio - (sc * sc) / (sb * sb)) < 1e-12
+          and abs(srp.f_crit - sfst.f_ppf(0.95, 8, 6)) < 1e-12)
+    check("等分散 (F=1) なら f_ok=True", srp.f_ok is True and abs(srp.f_ratio - 1.0) < 1e-9,
+          f"F={srp.f_ratio:.2f} ≤ {srp.f_crit:.2f}")
+    check("CI が χ² の式どおり (df=14)",
+          abs(srp.ci_hi - srp.sigma_run_raw * sfst.f_up(14)) < 1e-15)
+    check("全体を 1 群にした std とは違う (平均差が入るぶん大きい)",
+          float(np.std(np.concatenate([base, cur]), ddof=1)) > srp.sigma_run_raw)
+    d = srp.as_dict()
+    check("as_dict にプールのキーが出る", {"n_base", "s_base", "s_cur", "f_ratio", "f_crit", "f_ok"} <= set(d))
+    check("非プールの as_dict にはプールのキーが出ない",
+          "f_ratio" not in sfst.sigma_run(cur).as_dict())
+
+    # 等分散が破れる (判定群の分散が 4 倍) → f_ok=False、reason に出る。値は出す
+    cur_wide = draw(0.9977, 2.6e-4 * 2.5, 9)
+    srw = sfst.sigma_run_pooled(base, cur_wide)
+    check("分散比 6.25 倍なら f_ok=False (日間変動の印)", srw.f_ok is False and "F=" in srw.reason,
+          f"F={srw.f_ratio:.2f} > {srw.f_crit:.2f}")
+    check("それでも σ̂ と CI は出す (判断はしない)", srw.estimable and np.isfinite(srw.ci_hi))
+
+    # 判定側が足りないとき
+    sr0 = sfst.sigma_run_pooled(base, [])
+    check("判定側 0 本: ベースライン単群の std と一致、df=6、estimable=False",
+          abs(sr0.sigma_run_raw - sb) < 1e-15 and sr0.df == 6 and not sr0.estimable
+          and "N=0" in sr0.reason and math.isnan(sr0.sigma_run))
+    sr1 = sfst.sigma_run_pooled(base, cur[:1])
+    check("判定側 1 本: 分散に寄与しない (df=6)", sr1.df == 6 and not sr1.estimable)
+    sr2 = sfst.sigma_run_pooled(base, cur[:2])
+    check("判定側 2 本: df=7 だが min_runs 未満で estimable=False",
+          sr2.df == 7 and not sr2.estimable and math.isnan(sr2.f_ratio) is False)
+    check("両群とも 1 本以下なら df=0 で nan", sfst.sigma_run_pooled([1.0], [1.0]).df == 0)
+    check("nan / None は本数に数えない",
+          sfst.sigma_run_pooled(list(base) + [None, float("nan")], cur).n_base == 7)
+
+    # CI 版の必要 N — 計画書 §3.1 の表を再現する
+    tbl = ((2.66e-4, 3, 12, 9), (2.41e-4, 2, 10, 7), (3.0e-4, 4, 16, 12),
+           (3.5e-4, 6, 24, 21), (4.0e-4, 10, 43, 39))
+    for sig, pt, nonpool, pool in tbl:
+        got = (sfst.runs_needed(sig, 2e-4, 7), sfst.runs_needed_ci(sig, 2e-4, 7),
+               sfst.runs_needed_ci(sig, 2e-4, 7, df_extra=6))
+        check(f"σ̂ {100*sig:.4f}%: 点推定 {pt} / 非プール {nonpool} / プール {pool}",
+              got == (pt, nonpool, pool), str(got))
+    check("N_base=6 非プールなら SW 13 / NE 11 (ロードマップ §5.2 の 17/23 は Phase A 前の σ̂)",
+          (sfst.runs_needed_ci(2.66e-4, 2e-4, 6), sfst.runs_needed_ci(2.41e-4, 2e-4, 6)) == (13, 11))
+    check("σ̂ ≥ c(∞) なら CI 版も None",
+          sfst.runs_needed_ci(sfst.c_inf(2e-4, 7), 2e-4, 7) is None
+          and sfst.runs_needed_ci(6e-4, 2e-4, 7, df_extra=6) is None)
+    # N_base=None: σ̂·f_up(N−1) ≤ 0.02%·√N。N=6 は 2.089·0.0266=0.0556 > 0.0490、N=7 は 1.915·0.0266=0.0509 ≤ 0.0529
+    check("N_base=None なら N=7 で届く", sfst.runs_needed_ci(2.66e-4, 2e-4, None) == 7,
+          str(sfst.runs_needed_ci(2.66e-4, 2e-4, None)))
+    # 進捗の物差し (計画書 §3.2): N=5 で σ̂_pass = 0.0214%、N=9 で 0.0272%
+    for n_new, want in ((5, 0.0214), (7, 0.0247), (9, 0.0272), (12, 0.0300)):
+        got = 100 * sfst.c_n(2e-4, n_new, 7) / sfst.f_up(n_new + 5)
+        check(f"σ̂_pass(N={n_new}) = {want}%", abs(got - want) < 5e-5, f"{got:.4f}%")
+
+
+# ---------------------------------------------------------------------------
 # 4. 成分分解
 # ---------------------------------------------------------------------------
 def test_variance_components() -> None:
@@ -821,6 +930,7 @@ def main() -> int:
         test_quantiles()
         test_sigma_run()
         test_sigma_eff()
+        test_phase_b()
         test_variance_components()
         test_bottleneck()
         test_s_eff()
