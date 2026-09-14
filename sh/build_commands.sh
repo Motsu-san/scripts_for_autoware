@@ -21,8 +21,9 @@ vcs import src < repositories/autoware-nightly.repos
 
 source /opt/ros/humble/setup.bash
 sudo apt update && sudo apt upgrade -y
-rosdep install -y --from-paths src --ignore-src --rosdistro $ROS_DISTRO
 rosdep update
+rosdep install -y --from-paths src --ignore-src --rosdistro $ROS_DISTRO
+
 
 # build (no limit on CPU usage)
 colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
