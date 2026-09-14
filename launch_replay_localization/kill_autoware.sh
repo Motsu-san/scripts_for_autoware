@@ -15,6 +15,9 @@ EXCLUDE_PATTERNS=(
   'ros2 bag reindex'
   'ros2 bag filter'
   'ros2 bag merge'
+  # mcap のフィルタ/マージは convert で行う。ros2 は #!/usr/bin/python3 なので実 cmdline が
+  # "/usr/bin/python3 .../ros2 bag convert ..." となり、下の ALLOW 'python3.*ros2' に当たる。
+  'ros2 bag convert'
   'ros2 bag info'
   'webauto data rosbag'
   'webauto data log-file'
