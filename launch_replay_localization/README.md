@@ -61,11 +61,52 @@ cd ~/autoware   # Autoware ビルド済みディレクトリ
 - `occlusion` — オクルージョン付加用
 - `output_localization_evaluation_scrpts` — [autoware_localization_evaluation_scripts](https://github.com/autowarefoundation/autoware_tools/tree/main/localization/autoware_localization_evaluation_scripts) 向け
 
+## 複数の地図 / rosbag を連続再生(`run_replay_list.sh`)
+
+地図と rosbag のペアをリストに並べておき、上から順に `launch_autoware.sh` を実行する。
+
+```bash
+cd ~/autoware
+~/scripts_for_autoware/launch_replay_localization/run_replay_list.sh -l ~/replay_list.txt
+```
+
+リストファイル(1 行 1 再生。`#` 以降はコメント、空行は無視):
+
+```
+# <MAP_PATH> <ROSBAG_PATH> [POSE_SOURCE_ID] [SAVE_LAUNCH_LOG] [TOPIC_TYPE] [オプション...]
+$HOME/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150 $HOME/rosbag_replay/x2_dev_.../final_merged/final_merged_0.mcap 0 true
+$HOME/autoware_map/another_map $HOME/rosbag_replay/another/final_merged_0.mcap 0 true output --rate 0.5
+```
+
+- 行の内容はそのまま `launch_autoware.sh` の引数として渡される(`-t` / `-T` / `--rate` / `--record-rviz` なども行ごとに指定可)
+- `~` と `$HOME` は展開される。パスに空白を含む場合はタブ区切りにする
+- `--` の後ろに書いた引数は全エントリ共通で末尾に付与される(例: `run_replay_list.sh -l list.txt -- 0 true`)
+- サンプル: `replay_list.sample.txt`
+
+| オプション | 説明 |
+|---|---|
+| `-l, --list FILE` | リストファイル(複数指定可。省略時は標準入力) |
+| `-i, --interval SEC` | 1 本終わってから次を始めるまでの待ち時間(default: 15) |
+| `--timeout SEC` | 1 本あたりの上限時間。超えたら SIGINT で打ち切る(default: 無制限) |
+| `--repeat N` | リスト全体を N 周(default: 1、`0` / `inf` で無限) |
+| `--stop-on-error` | 1 本でも異常終了したらそこで終了(default: 続行) |
+| `--skip-missing` | パスが見つからない行をスキップ(default: 事前チェックで中止) |
+| `--dry-run` | 実行せず、実行予定のコマンドを表示 |
+| `--log-dir DIR` | ログ出力先(default: `$HOME/log/replay_list_<日時>`) |
+
+- 各回のログは `<LOG_DIR>/run_NNN_lapN_entryN.log`、全体の進捗は `<LOG_DIR>/summary.log`
+- 1 本ごとの前後で `kill_autoware.sh` を実行し、前回の残骸を持ち越さない
+- `launch_autoware.sh` はフォアグラウンド・同一プロセスグループで実行する(`ros2 bag play` が `/dev/tty` を読むため、バックグラウンド実行だと SIGTTIN で再生が止まる)。端末から起動すれば再生中のキーボード操作(スペースで一時停止など)もそのまま使える
+- Ctrl-C で実行中の 1 本を止めてリスト全体を終了(もう一度押すと強制終了)
+- 終了コード: 全部成功=0 / 異常終了あり=1 / Ctrl-C 中断=130
+
 ## ファイル構成
 
 | ファイル / ディレクトリ | 役割 |
 |---|---|
 | `launch_autoware.sh` | メインスクリプト。引数解析 → 車両検出 → 起動 → 再生 → 録画 → 終了を統括 |
+| `run_replay_list.sh` | 地図 + rosbag のリストを上から順に `launch_autoware.sh` で連続再生 |
+| `replay_list.sample.txt` | `run_replay_list.sh` 用リストのサンプル |
 | `record_rosbag_localization_replay.sh` | `TOPIC_TYPE` に応じたトピックを `ros2 bag record` |
 | `capture_rviz_display.sh` | RViz 画面を `ffmpeg` で mp4 録画 |
 | `kill_autoware.sh` | Autoware プロセスの停止(`../sh/kill_autoware.sh` に委譲) |
