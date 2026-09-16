@@ -13,7 +13,7 @@
 | 3 | 場所効果の空間相関長は | 走行間クロス共分散から求める **L_corr** |
 | 4 | そもそもノード実装のアーティファクトでは | **ratio_node と ratio_matched の比較** |
 
-背景と結論は Autoware 側の [`docs/localization/speed_scale_estimator_realtime_sf_feasibility.md`](https://github.com/) (ローカル: `~/autoware/docs/localization/speed_scale_estimator_realtime_sf_feasibility.md) を参照。本ツールは同ドキュメント §9 のアクション 1・3、および §2.3 の未決問題に対応する。
+背景と結論は [`docs/localization/report/investigations/speed_scale_estimator_realtime_sf_feasibility.md`](../docs/localization/report/investigations/speed_scale_estimator_realtime_sf_feasibility.md) を参照。本ツールは同ドキュメント §9 のアクション 1・3、および §2.3 の未決問題に対応する。
 
 ---
 
@@ -314,7 +314,7 @@ odaiba_rinkai では A9 と併用すると 30 m で飽和し、50/80 m に上げ
 > 原因は A4 が**停止線までを測るのに車両は停止線の 8.4 m 手前で止まる**こと（`a_comfort = 1.0` も
 > 実測 0.45 m/s² より楽観的）で、信号交差点が連続する経路では 30 m は足りない。
 > 現在の推奨は **A4 = 53 m**（実測の減速 40 m / 加速回復 43.5 m から）。
-> 詳細: `autoware/docs/localization/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md` §12.2 / §13.4 / §14.9 / §14.10
+> 詳細: `docs/localization/sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md` §12.2 / §13.4 / §14.9 / §14.10
 
 ### A9 は**統計的な下限**で、加速距離ではない
 
@@ -868,6 +868,40 @@ Stage 2 が帯外なら `warnings` に名指しで出す（`run.json` の `regre
 帯を yaml に足すと `sections_yaml_sha256` が動くので、**旧 passes.csv を新 yaml で再集計すると
 「sections_yaml_sha256 が Stage 1 と違う」の warn が出る**（fatal ではない。geometry は同じ）。
 
+### 取得日ごとの処理（Step 2。1 日目 = 2026-07-27 を 2026-09-14 に処理）
+
+実施記録: `docs/localization/phase_B/phase_b_execution_record.md`。
+
+```bash
+# (a) リプレイ後 (run_replay_list.sh)、replay_list.txt の有効行を一括で Stage 1 → Stage 2。
+#     SW / NE 両方の sections で Stage 1 を回し、通過した側に置く。run_id は MMDD_HHMMSS (例 0727_100817)。
+#     周回外 (どちらも通過 0) は「???」と出して成果物を残さない。--only-done で再生と並行実行できる
+./phase_b_process_replay_list.sh [--only-done] [replay_list.txt] [summary.log]
+# (d) δ QC。--base で取得日フォルダを差し替える (既定は 07-23)。final_merged/ が 1 段深い階層も探す
+python3 sf_delta_identity.py lag --base ~/rosbag_replay/x2_dev_…_20260727_090000 --runs 100817,101932,…
+# Step 3
+python3 sf_sigma_run.py --baseline baseline_sw.json --runs 'runs_sw53_pb/*.run.json' \
+    --sections sf_measurement_sections_sw_a4_53_a9_53.yaml --json phase_b_sigma_run_sw_<日付>.json
+```
+
+| 置き場 | 中身 |
+|---|---|
+| `runs_sw53_pb/` `runs_ne53_pb/` | 判定群（`_pa` はベースラインで凍結。混ぜない）。07-27: SW 6 / NE 6 本 |
+| `phase_b_sigma_run_{sw,ne}_20260914.json` | 1 日目の `sf_sigma_run.py --json` |
+
+**2026-09-15: 2 日目（07-28）で Phase B は打ち切り。** 判定群 SW 10 / NE 14 本で **$F$ 比が両群とも臨界超過**
+（SW 7.05 > 4.10 / NE 4.23 > 3.98）→ 日間変動。`sf_sigma_run.py` の [5] で日効果を分離すると:
+
+| 群 | 日内 σ_run（3 日プール） | 日間 σ_vehicle | 到達限界 c(∞) | 必要 N（プール CI） |
+|---|---|---|---|---|
+| SW | 0.0395% | **0.0674%** | 0.0529% | **None（届かない）** |
+| NE | 0.0410% | 0.0224% | 0.0529% | 62 |
+
+**Phase A の σ_run（SW 0.0266% / NE 0.0241%）は単一日 7 本の下振れだった。** 3 日で引き直すと日内だけで約 0.040%、
+必要 N は 36〜45 本。日効果は **δ 補正前でも端点推定でも同じ大きさで出る**ので観測量のアーティファクトではなく、
+横位置幅で調整しても 1 割しか縮まない。SW と NE で日効果が 3 倍違う非対称は未解明 → Phase C。
+δ は 45.9 → 49.6 → 53.8 ms と日ごとに単調増加（いずれも許容 [24,80] ms 内）。詳細は実施記録 §6〜§8、§10。
+
 出力の読み方（`[4] 完了条件`）: ✅/❌ は「σ̂ ≤ c(N)」「CI 上限 ≤ c(N)（プール = Phase B の到達点）」
 「同（非プール）」「等分散」の 4 行。判定側 N=0 のときは c(N) が定義できないので、ベースライン群を
 N=N_base の判定群と見なした c(N_base; N_base) に対する現状値を出す（Phase A 実施記録 §2.3 と同じ土俵）。
@@ -1198,3 +1232,137 @@ $\tau^\ast = L_{low} - L_{high}$。
 - **δ の速度依存を分離していない。** `--vmin` 3 → 6 で 49.9 → 44.9 ms と動くが、
   VCU 側フィルタの速度依存なのか窓の取り方なのかは分からない
 - **走行 ID と bag のパスがハードコード**（`BASE` / `SW` / `NE`）。別データセットでは書き換えが必要
+
+---
+
+# 車速依存の切り分け — `phase_c_speed_dependency.py`
+
+Phase C §2.1。日効果（日ごとの x̂ の差）が**車速依存の車輪 SF 非線形性**で説明できるかを、
+走行データの追加なしに判定する。入力は Phase A / Phase B の成果物 `runs_{sw,ne}53_{pa,pb}/*.passes.csv` のみ。
+
+```bash
+python3 phase_c_speed_dependency.py
+```
+
+やっていること。pass 単位の `v_mean` と `x_hat_regress_arc` を**日内で中心化**して回帰し、
+その傾きに**日ごとの平均速度差**を掛けて日効果の予測値を作り、実測との比（説明率）を出す。
+P2 棄却の走行は `*.run.json` の `p2_verdict` で自動的に外す。
+
+**結果（2026-09-15、3 日 24 走行）: 棄却。** 説明率は −14〜+3%。
+さらに SW の 2 区間で日内相関の符号が逆（`sf_044` +0.605 / `sf_102` −0.385）で、
+車両の性質である車輪 SF の速度非線形性なら両区間で同符号のはず。
+日内で見えている速度相関は区間固有の交絡であって、車両側の機構ではない。
+
+---
+
+# 毎時気象データの突き合わせ — `phase_c_weather_join.py`
+
+Phase C §2.2 / §2.3。気象庁「過去の気象データ・ダウンロード」の毎時値（羽田、CP932 の CSV）を
+**各走行の中央時刻**に当て、run 単位で気温・降水量と x̂ を突き合わせる。
+
+```bash
+python3 phase_c_weather_join.py --csv ~/Downloads/data.csv
+```
+
+走行の中央時刻は `*.passes.csv` の `t_entry_ns` / `t_exit_ns` の最小・最大の中点（JST）。
+気温は毎正時の線形補間、降水量は「その時刻までの 1 時間」の積算なので直前 1 / 3 / 12 時間に遡って合計する。
+出力は ① run ごとの気温・降水・x̂、② 日ごとの走行時刻の実効気温、③ 乾いた走行だけの気温係数、
+④ 乾きのみ・30 ℃ 補正した日平均、⑤ 同一日内の雨 − 乾 の差。
+
+**結果（2026-09-15、3 日 38 走行）。**
+
+- **日最高・最低の中点は実効気温を代表しない。** 07-28 は中点 25.25 ℃ に対し走行時刻の平均 28.3 ℃。
+  **07-27 と 07-28 の実効気温はほぼ同じ**で、両日の x̄ の差（SW −0.107%）は気温では説明できない。
+- **07-28 の 15〜17 時に降雨 2.0 mm。** 下振れしていた 3 本（NE `0728_154506` / `0728_162208`、SW `0728_161354`）はすべて降雨中。
+- **同一日内で雨 − 乾 = NE −0.0931%（3.6σ）/ SW −0.0443%（1.1σ、N=2）。**
+- **乾いた走行だけを残すと NE の日効果は消える**（3 日で ±0.006%）。**SW にだけ −0.094% のステップ**が 07-27 → 07-28 に残る。
+- 乾きのみの気温係数は **NE +0.018 ± 0.022 %/10℃** で、repo 既存検証の物理係数 +0.035%/10℃ と整合（−0.8σ）。
+  SW の +0.093 ± 0.043 はステップに汚染されているので採らない。
+
+**教訓**: 気温を説明変数に使う検証は、日代表値ではなく走行時刻の毎時値を当てる。
+日較差が 10 ℃ を超える夏季では日代表値の誤差が効果そのものと同程度になる。
+
+---
+
+# ルート判定（リプレイ不要） — `check_route_coverage.py`
+
+`nav_sat_fix` の緯度経度だけで、その走行が測定区間 `sf_044` / `sf_102`（SW）/ `sf_101`（NE）を通るかを判定する。
+**原本 mcap のまま読める**ので、1 本 8〜13 分かかる 2 段目リプレイの**前**に周回外を外せる。
+
+```bash
+python3 check_route_coverage.py ~/rosbag_replay/x2_dev_..._20260729_090000/*/final_merged/final_merged_0.mcap
+python3 check_route_coverage.py <1 段目リプレイの db3>            # db3 でも読める
+```
+
+区間の緯度経度は、走行の pose 局所座標と `nav_sat_fix` を時刻で結び、相似変換を最小二乗で求めて逆算した（残差 RMS **0.1 m**）。
+
+| 区間 | 緯度 | 経度 |
+|---|---|---|
+| SW `sf_044` | 35.62204〜35.62261 | 139.77638〜139.77747 |
+| SW `sf_102` | 35.62102〜35.62138 | 139.77456〜139.77523 |
+| NE `sf_101` | 35.62029〜35.62095 | 139.77929〜139.77962 |
+
+**検証**: 07-28 の既知 7 本（SW 2 / NE 1 / 別ルート 4）で Stage 1 の結果と **100% 一致**。
+
+**速度**: mcap はインデックスを使って `nav_sat_fix` のチャンクだけ読むので、**31 GB の原本 mcap が 1.8 秒**。
+トピックを絞らずに `iter_messages()` を回すと全部展開してしまうので、`read_mcap()` のトピック指定は外さないこと。
+
+**実績**: 07-29 の `102347`（31 GB）を判定 → `lat 35.6234〜35.6342 / lon 139.7775〜139.7949`、
+区間への最接近は SW `sf_044` 130 m / `sf_102` 373 m / NE `sf_101` 278 m で**周回外**。07-28 の別ルートと 4 桁まで一致。
+
+**用途**: お台場の周回（lat 35.6197〜35.6268）と、東京テレポート ↔ 国際展示場の別ルート（lat 35.6232〜35.6342）は
+**緯度方向に 65 m 離れていて重なりがない**。別ルートは Stage 1 で通過 0 になり成果物を残さないので、事前に外す。
+
+# 取得日 1 日を通す — `phase_c_acquire_day.sh`
+
+ダウンロードから測定までを 6 ステップで順に流す。1 日ぶんが無人で終わる。
+
+```bash
+./phase_c_acquire_day.sh --day 20260721 --url '<Mobility Observer の検索 URL>' --rm-mcap-after-stage1
+./phase_c_acquire_day.sh --day 20260721 --from replay2          # 途中から再開
+```
+
+| ステップ | 内容 |
+|---|---|
+| `download` | `rosbag_download_filter_merge.sh` で取得 |
+| `route` | `check_route_coverage.py` で周回外を外し、1 段目の `replay_list.txt` を生成 |
+| `replay1` | `~/pilot-auto.x2` で `concatenated_only` 再生 |
+| `list2` | 1 段目の db3 を探して 2 段目の `replay_list.txt` を生成 |
+| `replay2` | `~/autoware` で `speed_scale_estimator_evaluation` 再生 |
+| `measure` | Stage 1 / Stage 2 処理、σ_run 評価、気象突き合わせ、δ QC。`REPORT.txt` に出す |
+
+**1 段目と 2 段目でワークスペースが違う**ので、再生はそれぞれサブシェルで `source` する。ワークスペースは再ビルドしない（凍結項目）。
+ステップの完了は `~/.local/state/phase_c_<DAY>/` に記録し、落ちても同じコマンドで続きから走る。やり直すときは `--from`。
+
+**`nohup` や `setsid` を付けない。** `launch_autoware.sh` は `ros2 bag play` の標準入力を `/dev/tty` から取るので、
+制御端末を切り離すと再生が始まらないまま 60 秒のタイムアウトで終わる（1 本 79 秒・記録 32 KB が症状）。
+
+`--rm-mcap-after-stage1` は 1 段目が成功した走行の原本 mcap を消す（**取り消せない**）。
+07-21 は 22 セッションで、これを付けないと容量が足りない。
+
+# 走行ごとの QC 一覧 — `phase_c_day_qc.py`
+
+取得日 1 日ぶんの `run.json` を、手順書 §4 の QC 観点で 1 行にまとめる。
+
+```bash
+python3 phase_c_day_qc.py 0721
+```
+
+P2 の採否、`config_fingerprint` の一致、δ 検算、`regress_gap` の帯内外、pose 間隔、群ごとの平均と SE を出す。
+**棄却された走行は、落ちた区間とゲートを実測値つきで並べる**（例: `sf_102: lat_off_med_m=-1.947`）。
+
+## 路面ウェットの判定 — `phase_c_weather_join.py --wet-policy`
+
+Phase C §2.4。降雨中だけでなく、前日などの降雨で路面が濡れている可能性が高い走行も外す。
+
+| 判定 | 条件 | `default` | `strict` |
+|---|---|---|---|
+| 雨中 | 走行時刻を含む 1 時間に降水 | 除外 | 除外 |
+| ウェット | 最終降雨（≥ 0.5 mm/h）から 6 時間未満 | 除外 | 除外 |
+| 要注意 | 48 h 積算 ≥ 15 mm かつ最終降雨から 24 時間未満 | **使う** | 除外 |
+| 乾 | 上記以外 | 使う | 使う |
+
+既定は `default`。`strict` にすると 07-27 の 12 本（07-26 の 18 mm から 14〜18 h）が落ち、
+**SW の乾いた走行が 2 日だけになって気温と日効果が完全に交絡する**（気温係数が +0.093 → +0.226 %/10℃ に跳ねる artifact）。
+07-27 は気温補正後で 07-23 比 +0.017%（SW）/ −0.001%（NE）と**下振れしていない**ので、路面は乾いていたと読むのが自然。
+**NE 側の結論（日効果なし）は方針によらず変わらない。**

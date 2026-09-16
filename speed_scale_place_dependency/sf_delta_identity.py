@@ -109,11 +109,15 @@ def db_topics(db: Path) -> list[str]:
 
 
 def find_replay_db(rid: str) -> Path:
-    """Stage 2 (localization 出力) の db3。入れ子の中で最大のものを取る。"""
-    pat = str(BASE / f"x2_dev_*_{rid}" / "record_replay_*" / "record_replay_*" / "*_0.db3")
-    hits = sorted(glob.glob(pat), key=lambda p: -Path(p).stat().st_size)
+    """Stage 2 (localization 出力) の db3。入れ子の中で最大のものを取る。
+
+    07-23 は `<run>/record_replay_*/record_replay_*/`、07-27 以降 (Phase B) は
+    `<run>/final_merged/record_replay_*/record_replay_*/` と 1 段深いので両方を見る。"""
+    pats = [str(BASE / f"x2_dev_*_{rid}" / "record_replay_*" / "record_replay_*" / "*_0.db3"),
+            str(BASE / f"x2_dev_*_{rid}" / "final_merged" / "record_replay_*" / "record_replay_*" / "*_0.db3")]
+    hits = sorted((h for pat in pats for h in glob.glob(pat)), key=lambda p: -Path(p).stat().st_size)
     if not hits:
-        raise FileNotFoundError(pat)
+        raise FileNotFoundError(" | ".join(pats))
     return Path(hits[0])
 
 
@@ -391,6 +395,9 @@ def _prep(db: Path, vmin: float, shift_pose_ms: float):
 
 
 def mode_lag(a) -> None:
+    global BASE
+    if getattr(a, "base", None):
+        BASE = Path(a.base).expanduser()   # Phase B: 07-27 以降の取得日フォルダ
     lo, hi, st = (float(x) for x in a.tau_ms.split(","))
     taus = np.arange(lo, hi + 0.5 * st, st) * 1e-3
     rids = SW + NE if a.runs == "all" else (
@@ -417,7 +424,7 @@ def mode_lag(a) -> None:
             b = block_est(e["e_lo"], e["e_hi"], y, th, vh, taus, a.nblock)
             se = b.std(ddof=1) / math.sqrt(len(b)) if len(b) > 1 else float("nan")
             res[key] = (t, g, se)
-        grp = "SW" if rid in SW else "NE"
+        grp = "SW" if rid in SW else "NE" if rid in NE else "?"
         p, v, w = res["pose_imu"], res["veh_imu"], res["pose_wheel"]
         print(f"{rid:>8s} {grp:>3s} | {p[0] * 1e3:12.1f} ±{p[2] * 1e3:5.1f} {p[1]:6.3f} "
               f"| {v[0] * 1e3:11.1f} ±{v[2] * 1e3:5.1f} {v[1]:6.3f} "
@@ -601,6 +608,8 @@ def main() -> None:
 
     p = sub.add_parser("lag", help="IMU を第 3 の時計にしたラグ推定")
     p.add_argument("--runs", default="all", help="all | sw | ne | カンマ区切りの rid")
+    p.add_argument("--base", default="",
+                   help="取得日フォルダ (既定: 07-23)。Phase B の δ QC は取得日ごとにここを差し替える")
     p.add_argument("--vmin", type=float, default=3.0)
     p.add_argument("--tau-ms", default="-200,200,2", help="lo,hi,step [ms]")
     p.add_argument("--nblock", type=int, default=8)
