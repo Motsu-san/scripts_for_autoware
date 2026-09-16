@@ -1,0 +1,58 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<root>
+ <tabbed_widget parent="main_window" name="Main Window">
+  <Tab containers="1" tab_name="speed_scale_estimator">
+   <Container>
+    <DockSplitter sizes="0.25;0.25;0.25;0.25" orientation="-" count="4">
+     <DockArea name="estimated scale factor">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="LinesAndDots">
+       <range right="1.000000" top="1.050000" bottom="0.950000" left="0.000000"/>
+       <limitY/>
+       <curve color="#1f77b4" name="/sensing/speed_scale_estimator/scale_factor/data"/>
+      </plot>
+     </DockArea>
+     <DockArea name="NDT correction (x: longitudinal, y: lateral) [m]">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+       <range right="1.000000" top="0.300000" bottom="-0.300000" left="0.000000"/>
+       <limitY/>
+       <curve color="#d62728" name="/localization/pose_estimator/initial_to_result_relative_pose/pose/position/x"/>
+       <curve color="#1ac938" name="/localization/pose_estimator/initial_to_result_relative_pose/pose/position/y"/>
+       <curve color="#9467bd" name="/localization/pose_estimator/initial_to_result_distance/data"/>
+      </plot>
+     </DockArea>
+     <DockArea name="wheel speed [m/s] / yaw rate [rad/s]">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="Lines">
+       <range right="1.000000" top="20.000000" bottom="-1.000000" left="0.000000"/>
+       <limitY/>
+       <curve color="#ff7f0e" name="/vehicle/status/velocity_status/longitudinal_velocity"/>
+       <curve color="#17becf" name="/sensing/imu/imu_data/angular_velocity/z"/>
+      </plot>
+     </DockArea>
+     <DockArea name="environment_id (0: normal, 1: uniform_road, 2: feature_poor_road)">
+      <plot flip_y="false" mode="TimeSeries" flip_x="false" style="StepsPost">
+       <range right="1.000000" top="2.200000" bottom="-0.200000" left="0.000000"/>
+       <limitY/>
+       <curve color="#f14cc1" name="/localization/environment_adaptor/debug/environment_id/data"/>
+      </plot>
+     </DockArea>
+    </DockSplitter>
+   </Container>
+  </Tab>
+  <currentTabIndex index="0"/>
+ </tabbed_widget>
+ <use_relative_time_offset enabled="1"/>
+ <Plugins>
+  <plugin ID="ROS2 Topic Subscriber">
+   <use_header_stamp value="true"/>
+   <discard_large_arrays value="true"/>
+   <max_array_size value="100"/>
+   <boolean_strings_to_number value="true"/>
+   <remove_suffix_from_strings value="true"/>
+   <selected_topics value="/sensing/speed_scale_estimator/scale_factor;/localization/pose_estimator/initial_to_result_relative_pose;/localization/pose_estimator/initial_to_result_distance;/vehicle/status/velocity_status;/sensing/imu/imu_data;/localization/environment_adaptor/debug/environment_id"/>
+  </plugin>
+ </Plugins>
+ <previouslyLoaded_Datafiles/>
+ <previouslyLoaded_Streamer name="ROS2 Topic Subscriber"/>
+ <customMathEquations/>
+ <snippets/>
+</root>

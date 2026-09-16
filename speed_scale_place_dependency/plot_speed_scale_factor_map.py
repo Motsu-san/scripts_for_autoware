@@ -42,7 +42,7 @@
   * セル単位 CSV (追加の回帰を bag 再パースなしでやるため)
   * 標準出力の統計レポート (HTML にも同じものが埋め込まれる)
 
-関連: autoware/docs/localization/speed_scale_estimator_realtime_sf_feasibility.md
+関連: docs/localization/report/investigations/speed_scale_estimator_realtime_sf_feasibility.md
 """
 
 from __future__ import annotations

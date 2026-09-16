@@ -20,6 +20,7 @@ rosbag を再生した Localization のリプレイ・評価、NDT 姿勢のば�
 | [`py/`](py/) | rosbag / 点群 / 診断まわりの Python ユーティリティ群 |
 | [`sh/`](sh/) | rosbag マージ・再生・DLR 実行・ビルドなどの補助シェルスクリプト群 |
 | [`docs/`](docs/) | 手順ドキュメント |
+| [`docs/localization/`](docs/localization/README.md) | 車速 SF（`autoware_speed_scale_estimator`）検討資料一式 — 報告資料・個別調査・σ_run 実測・Phase A/B/C 実行記録 |
 
 ## 主なツール
 
@@ -52,6 +53,7 @@ rosbag を再生した Localization のリプレイ・評価、NDT 姿勢のば�
 | ツール | 説明 |
 |--------|------|
 | [`speed_scale_place_dependency/`](speed_scale_place_dependency/README.md) | `autoware_speed_scale_estimator` の推定 SF を XY 地図に描き、2 走行の一致度 (ICC・置換検定) で場所固定性を検定。交絡因子回帰・空間相関長 L_corr・`v_wheel` サンプリング不整合の検証まで、1 ファイルのインタラクティブ HTML に出力 |
+| [`docs/localization/`](docs/localization/README.md) | 上記ツールを用いた検討の資料一式。報告資料、要因別検証（空気圧・気温・摩耗・積載）、σ_run 実測手順と実施記録、Phase A/B/C の計画・記録 |
 
 ### rosbag ユーティリティ(`py/`, `sh/`)
 

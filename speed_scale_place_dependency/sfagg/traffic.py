@@ -2,7 +2,7 @@
 """sfagg.traffic — 走行データの交通依存指標 (実装 #3c)。
 
 設計:
-    docs/localization/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md
+    docs/localization/sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md
     §13.1 (指標の定義) / §13.2 (この指標では測定の汚染を確認できない) /
     §13.3 (事前選別には使わない) / §10.3 #3c
 

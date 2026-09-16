@@ -12,7 +12,7 @@
 #
 # --run は 1 走行。1 走行が複数 bag に分かれている場合は --run a,b,c とカンマ区切り。
 # 詳細は README.md、背景は
-#   ~/autoware/docs/localization/speed_scale_estimator_realtime_sf_feasibility.md
+#   docs/localization/report/investigations/speed_scale_estimator_realtime_sf_feasibility.md
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

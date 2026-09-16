@@ -82,7 +82,7 @@ Lanelet2 の python バインディングは使わない:
 この 2 つが重なって区間が短く切られ、確定集合が 8 区間 / 1,515 m ではなく
 9 区間 / 1,335 m になっていた。加重SE 0.0072% vs 0.0056% の差はこれが原因。
 
-関連: autoware/docs/localization/オンライン車速SF推定_報告資料_本編_新構成.md §6 TODO#2
+関連: docs/localization/report/オンライン車速SF推定_報告資料_本編_新構成.md §6 TODO#2
 """
 
 from __future__ import annotations

@@ -1,0 +1,109 @@
+# 車速スケールファクタ（SF）検討資料 インデックス
+
+`autoware_speed_scale_estimator`（オンライン車速SF推定）に関する検討資料。
+**時系列で 2 つの取り組み**に分かれる。
+
+> **パスの表記** — 資料中の `src/...` で始まるコード参照は Autoware ワークスペース（`~/autoware`）起点のパス。
+> それ以外の相対リンク・`speed_scale_place_dependency/` などは本リポジトリ起点。
+> 解析ツール本体は本リポジトリの [`speed_scale_place_dependency/`](../../speed_scale_place_dependency/README.md)。
+
+| フォルダ | 取り組み | 時期 |
+|---|---|---|
+| [`report/`](report/) | Initiative 報告資料の作成までの検討 | 〜 2026-09-02 |
+| [`sigma_run/`](sigma_run/) | 報告で残った TODO（σ_run 実測）に向けた取り組み | 2026-09-04 〜 |
+| [`phase_A/`](phase_A/) | σ_eff 目標達成の**実行フェーズ**（観測量の昇格。**Phase A 実施済**） | 2026-09-11 〜 |
+| [`phase_B/`](phase_B/) | 同・**Phase B**（走行を積んで CI 上限で示す。**07-27 / 07-28 の 2 日分を処理し、目的未達で打ち切り**） | 2026-09-14 〜 2026-09-15 |
+| [`phase_C/`](phase_C/) | 同・**Phase C**（日をまたいだ $\sigma_{vehicle}$。**降雨効果を分離済。07-29 は中止確定、07-30 → 07-21 を取得予定**） | 2026-09-15 〜 |
+| [`tools/`](tools/) | 解析スクリプト・PlotJuggler レイアウト | — |
+| [`figures/`](figures/) | 報告資料・検討資料で使う図 | — |
+
+---
+
+## phase_A/ — 観測量の昇格（実行フェーズ）
+
+[σ_eff 目標達成への道筋](sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) §4 の Phase A を実行するトラック。
+
+| 資料 | 内容 |
+|---|---|
+| [**Phase A 実施記録**](phase_A/phase_a_execution_record.md) | **実施済（2026-09-11）。** σ_run SW 0.0713 → 0.0266% / NE 0.0305 → 0.0241%、σ_eff 0.0148 / 0.0134% で目標 0.02% の下。検証結果・運用への申し送り・テストの現状 |
+| [Phase A 実行計画](phase_A/phase_a_observable_promotion_plan.md) | 着手前の設計判断の記録。`regress_arc` + δ 補正を本番パイプラインの観測量に昇格させる計画。作業ステップ・検証計画・影響範囲 |
+
+---
+
+## phase_B/ — 目標達成を統計的に示す（実行フェーズ）
+
+[σ_eff 目標達成への道筋](sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) §4 の Phase B を実行するトラック。
+
+> **2026-09-15: Phase B は「走行を積んで CI 上限で示す」目的を達成できずに終了した。** 到達できない理由を定量化して Phase C に渡す形になっている（実施記録 §0 / §8 / §13）。
+
+| 資料 | 内容 |
+|---|---|
+| [**Phase B 実行計画**](phase_B/phase_b_execution_plan.md) | **計画（2026-09-14）。** 既存 7 本をベースライン（N_base=7）に凍結し、σ̂_run をベースライン群とプールして推定、新規走行を各方向 9〜12 本・3 日以上に分散して積む。必要 N の試算、走行不要の先行ツール作業（Step 0）、取得設計、検証計画 |
+| [**Phase B 実施記録**](phase_B/phase_b_execution_record.md) | **07-27 / 07-28 の 2 日分（2026-09-14 / 09-15 処理）。走行を積むフェーズはここで打ち切り。** 判定群 SW 10 / NE 14 本で $F$ 比が両群とも臨界超過（日間変動）。**日効果を分離すると日内 σ_run は両群とも約 0.040%** で、Phase A の 0.0266 / 0.0241% は単一日の下振れだった。SW は日間 σ_vehicle 0.0674% が到達限界 c(∞) を越え、走行では目標に届かない。日効果は δ・推定量・走り方では説明できず、SW と NE で 3 倍違う非対称が未解明 → Phase C |
+
+---
+
+## phase_C/ — 日効果の機構を切り分ける（実行フェーズ）
+
+[σ_eff 目標達成への道筋](sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) §4 の Phase C を実行するトラック。Phase B が定量化した日効果を受け取る。
+
+| 資料 | 内容 |
+|---|---|
+| [**Phase C 中間整理**](phase_C/phase_c_interim_findings.md) | **2026-09-15。走行データの追加なしに判明したことの整理。フェーズの現在地はここを読む。** **Phase C の当初の問い（日をまたいだ $\sigma_{vehicle}$）は「実質ゼロ」で決着**し、ロードマップ §7 リスク #4（唯一「目標に届かない」に転びうる項）は**好転して閉じた**。代わりに**場所側の日間ドリフト（SW −0.094%、機構未同定）**と**路面含水 −0.093%**の 2 項目が出た。Phase B §8.4 の気温分析の訂正、機構候補 4 つの全滅、ロードマップへの反映 |
+| [**Phase C 実行計画**](phase_C/phase_c_execution_plan.md) | **計画（2026-09-15）。** 走行不要の先行分析で構造が変わった: **車速依存を棄却**（§2.1、Phase B の候補 4 つが全滅）、**毎時気象データ**で **Phase B §8.4 の気温分析が日代表値の誤りと判明**（§2.2）、**降雨の効果 −0.093%（3.6σ）を新規に分離**（§2.3）。乾いた走行だけなら **NE の日効果は消え**、**SW にだけ −0.094% のステップ**が残る。**路面ウェットの除外ルール**を制定（§2.4）。**07-29 は測定区間を通らないことが実測で確定し中止**（§0.4）。→ **07-30**（ステップの後・32.7 ℃・乾きで、**可逆／不可逆を 3.9〜5.4σ で判定**、§1）→ **07-21**（**$N_{base}$ を 7 → 14 に上げて必要 N を半減**、SW 40 → 18、§0.6）の順で取得 |
+
+---
+
+## report/
+
+---
+
+## report/ — 報告資料作成までの資料
+
+### 報告資料本体
+
+| 資料 | 位置づけ |
+|---|---|
+| [報告資料 本編・新構成](report/オンライン車速SF推定_報告資料_本編_新構成.md) | **最新版**（2026-09-02 15:31）。§0 サマリを①〜⑤結論／⑥今後／⑦代替案の3ブロックに再編。§7 まで記載 |
+| [報告資料 本編・結論章立て版](report/オンライン車速SF推定_報告資料_本編_結論章立て版.md) | 章立てをサマリ項目に 1 対 1 対応させた版 |
+| [報告資料 本編](report/オンライン車速SF推定_報告資料_本編.md) | 初版（STEP1／STEP2 の別で節を並べた版） |
+| [報告資料 詳細補足](report/オンライン車速SF推定_報告資料_詳細補足.md) | 本編各節の根拠・導出・実測値（質疑応答用） |
+| [検討結果まとめ](report/オンライン車速SF推定検討結果まとめ.md) | 報告資料の前身。Step2 一次結論と論点整理 |
+
+### report/investigations/ — 報告の根拠となった個別調査
+
+| 資料 | 内容 |
+|---|---|
+| [リアルタイム SF 利用の検討](report/investigations/speed_scale_estimator_realtime_sf_feasibility.md) | 推定 SF を位置推定にリアルタイム反映する効果の検討（結論: ほぼ無い） |
+| [場所依存性の測定](report/investigations/speed_scale_estimator_place_dependency_measurement.md) | 実走 2 本による SF の場所固定性の定量化（ICC 評価） |
+| [タイヤ起因ドリフト補正方針](report/investigations/speed_scale_estimator_tire_drift_correction_policy.md) | `v_wheel` 窓合わせ修正と、日次・週次補正の要否判断 |
+| [道路勾配の取り扱い](report/investigations/speed_scale_estimator_road_gradient_review.md) | 勾配が推定器に与える影響の調査と車体前後軸への射影対応 |
+| [トンネル縦方向 6 m ズレ調査](report/investigations/odaiba_tunnel_6m_longitudinal_error.md) | Step1 側で判明した DR 走行時の縦位置ズレと地図歪み仮説 |
+| [SF 要因別検証サマリ](report/investigations/sf_factors_summary.md) | 下記 4 要因の統合検証表とアルゴリズム設計方針 |
+| ├ [空気圧変動](report/investigations/tire_pressure_sf_validation.md) | ±5% の空気圧変動 → SF ±0.05% 相当 |
+| ├ [気温変動・タイヤ発熱](report/investigations/temperature_sf_validation.md) | 10℃ 変化 → ±0.03〜0.04%、走行初期の発熱 +0.10% |
+| ├ [タイヤ摩耗](report/investigations/wear_sf_validation.md) | -0.05%/1,000km、全寿命で -1.5〜-2.0%（支配要因） |
+| └ [積載重量](report/investigations/payload_sf_validation.md) | 定員規模別の満載時 SF 影響（小型 -0.05% 〜 大型 -0.40%） |
+
+---
+
+## sigma_run/ — σ_run 測定に向けた取り組み
+
+報告資料 §6 の TODO#1（σ_run 実測）／TODO#2（オフライン集計の仕組み化）以降。
+
+| 資料 | 内容 |
+|---|---|
+| [**σ_eff 目標達成への道筋**](sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) | **検討全体の統合**。目標 σ_eff ≤ 0.02% の現在地・残るレバー・フェーズ分けと、必要走行数 N の試算 |
+| [σ_run 測定手順書](sigma_run/speed_scale_estimator_sigma_run_procedure.md) | TODO#1 / S2-1。走行を積んで σ_run を実測するまでの手順 |
+| [測定区間の抽出](sigma_run/speed_scale_estimator_measurement_section_extraction.md) | TODO#2 前段。LL2 地図から SF 測定区間を自動抽出する判断指標とツール設計 |
+| [オフライン集計・判定ツール設計](sigma_run/speed_scale_estimator_offline_aggregation.md) | TODO#2 / S2-5。固定区間での差分集計ツールの設計と実装状況 |
+
+### sigma_run/verify_speed_scale_estimator/ — 実施記録
+
+| 資料 | 内容 |
+|---|---|
+| [σ_run 測定の実施記録](sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md) | odaiba_shinagawa / 2026-07-23 の 16 走行。時系列ログ（撤回した解釈も含む） |
+| [σ_run の中身と改善余地](sigma_run/verify_speed_scale_estimator/sigma_run_composition_and_improvement.md) | 「σ_run はまともに求められているのか」の分解と改善レバー |
+| [並行車線の扱い（A8 / B8b）](sigma_run/verify_speed_scale_estimator/speed_scale_estimator_parallel_lane_handling.md) | 測定区間における並行車線の扱いの**現行結論** |
+
+> 解析ツール本体は本リポジトリの `speed_scale_place_dependency/`。
