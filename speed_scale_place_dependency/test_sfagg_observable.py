@@ -592,12 +592,24 @@ def test_delta_columns() -> None:
           and od["x_hat_regress_raw"] == o["x_hat_regress"])
     check("当てた δ が `delta_ms_applied` に残る",
           od["delta_ms_applied"] == delta * 1e3, f"{od['delta_ms_applied']} ms")
-    check("`*_raw` + δ で補正後を再現できる",
-          abs(sfobs.delta_correct(od["x_hat_regress_arc_raw"], od["dv_over_D"], delta)
+    # Phase C-ex: 回帰列に当たる Δv/D は **回帰勾配** (`dv_over_D_reg`)。等加速なら端点式と近い
+    check("Phase C-ex の列がある (`dv_over_D_reg` / `delta_model_applied`)",
+          all(c in sfobs.PASSES_COLUMNS for c in ("dv_over_D_reg", "delta_model_applied"))
+          and od["delta_model_applied"] == "regress_slope")
+    check("等加速では回帰勾配 ≈ 端点 Δv/D (相対差 < 2%)",
+          abs(od["dv_over_D_reg"] - od["dv_over_D"]) < 0.02 * abs(od["dv_over_D"]),
+          f"reg {od['dv_over_D_reg']:+.6f} vs endpoint {od['dv_over_D']:+.6f}")
+    check("`*_raw` + δ で補正後を再現できる (`dv_over_D_reg` で)",
+          abs(sfobs.delta_correct(od["x_hat_regress_arc_raw"], od["dv_over_D_reg"], delta)
               - od["x_hat_regress_arc"]) < 1e-15)
     check("投影分子にも同じ δ が当たる",
-          abs(sfobs.delta_correct(od["x_hat_regress_raw"], od["dv_over_D"], delta)
+          abs(sfobs.delta_correct(od["x_hat_regress_raw"], od["dv_over_D_reg"], delta)
               - od["x_hat_regress"]) < 1e-15)
+    oe = one(sec, sig, params=sfsec.AggregationParams(delta_ms=delta * 1e3,
+                                                        delta_model="endpoint"))
+    check("`delta_model: endpoint` なら旧流儀 (端点 Δv/D) で当たる",
+          abs(sfobs.delta_correct(oe["x_hat_regress_arc_raw"], oe["dv_over_D"], delta)
+              - oe["x_hat_regress_arc"]) < 1e-15 and oe["delta_model_applied"] == "endpoint")
     # δ は **推定量に依らず後段で当たる** (計画書 §2.6)。同じ Δv/D なので、
     # 2 つの回帰列の相対差 (= 構成ドリフトの検出器) は δ で動かない。
     check("δ は検出器 `regress_gap_pct` を動かさない (後段で当たるため)",
@@ -620,6 +632,65 @@ def test_delta_columns() -> None:
           math.isnan(sfobs.velocity_at(t, v, T0 - 10 ** 9)))
 
 
+def vshape_signals(sf: float, v0: float = 10.0, v_min: float = 8.5, v1: float = 11.0,
+                   t_min: float = 8.0, t_end: float = 26.0, delta_s: float = 0.0,
+                   pose_hz: float = 10.0, vel_hz: float = 100.0,
+                   x0: float = -30.0) -> sfobs.RunSignals:
+    """0721_151355 型: 短い減速 → 長い加速 (V 字、最小が窓の前寄り)。車輪速だけ δ 遅れて stamp。
+
+    v_true(t) は t_min で折り返す区分線形。端点の Δv は (v1 − v0) だが、v を W で回帰した
+    勾配はそれより大きい。端点式の δ 補正はここで過小補正になる (Phase C-ex §3.2)。
+    """
+    def v_true(t):
+        t = np.asarray(t, float)
+        return np.where(t < t_min, v0 + (v_min - v0) * t / t_min,
+                        v_min + (v1 - v_min) * (t - t_min) / (t_end - t_min))
+    tp_s = np.arange(int(t_end * pose_hz) + 1) / pose_hz
+    # x(t) = x0 + ∫ v_true (台形則、pose 時刻は細かい格子で積分)
+    fine = np.arange(0.0, t_end + 1e-9, 1e-3)
+    xf = x0 + np.concatenate([[0.0], np.cumsum(0.5 * (v_true(fine[1:]) + v_true(fine[:-1])) * np.diff(fine))])
+    xs = np.interp(tp_s, fine, xf)
+    n_p = len(tp_s)
+    tp = T0 + (tp_s * 1e9).astype(np.int64)
+    xy = np.column_stack([xs, np.zeros(n_p)])
+    tv_s = np.arange(int(t_end * vel_hz) + 1) / vel_hz
+    tv = T0 + (tv_s * 1e9).astype(np.int64)
+    vv = v_true(tv_s - delta_s) / sf
+    n_i = int(t_end * 200.0) + 1
+    ti = T0 + (np.arange(n_i) / 200.0 * 1e9).astype(np.int64)
+    return sfobs.RunSignals(
+        t_pose_ns=tp, xy=xy, z=np.full(n_p, 4.0), yaw=np.zeros(n_p),
+        pitch=np.zeros(n_p), t_vel_ns=tv, v_wheel=vv,
+        t_imu_ns=ti, wz=np.zeros(n_i),
+        t_ndt_ns=tp, ndt_long=np.full(n_p, 0.05), ndt_lat=np.full(n_p, -0.02),
+        env_id=np.zeros(n_p, np.int32))
+
+
+def test_delta_vshape() -> None:
+    """Phase C-ex §3.2: 速度が窓内で折り返すと端点式の δ 補正は過小補正になり、回帰勾配なら戻る。"""
+    print("\n[13] δ 補正の当て方 — V 字プロファイル (Phase C-ex)")
+    sf = 0.9959749935162547
+    sec = straight_section()
+    delta = 0.1
+    sig = vshape_signals(sf=sf, delta_s=delta)
+    o_raw = one(sec, sig)
+    o_reg = one(sec, sig, params=sfsec.AggregationParams(delta_ms=delta * 1e3))
+    o_end = one(sec, sig, params=sfsec.AggregationParams(delta_ms=delta * 1e3,
+                                                          delta_model="endpoint"))
+    check("V 字では回帰勾配が端点 Δv/D より大きい (同符号)",
+          o_reg["dv_over_D_reg"] > 1.5 * o_reg["dv_over_D"] > 0,
+          f"reg {o_reg['dv_over_D_reg']:+.5f} vs endpoint {o_reg['dv_over_D']:+.5f} /s")
+    e_raw = abs(o_raw["x_hat_regress_arc_raw"] - sf) / sf
+    e_reg = abs(o_reg["x_hat_regress_arc"] - sf) / sf
+    e_end = abs(o_end["x_hat_regress_arc"] - sf) / sf
+    check("δ 遅れで raw がずれる (> 0.05%)", e_raw > 5e-4, f"{100 * e_raw:.4f}%")
+    check("端点式は過小補正 (残差が回帰勾配式の 3 倍以上)", e_end > 3 * e_reg,
+          f"endpoint {100 * e_end:.4f}% vs regress_slope {100 * e_reg:.4f}%")
+    check("回帰勾配式で真の sf に戻る (残差 < 0.03%)", e_reg < 3e-4, f"{100 * e_reg:.4f}%")
+    check("端点列 (`x_hat_arc`) はどちらの当て方でも動かない",
+          o_reg["x_hat_arc"] == o_raw["x_hat_arc"] == o_end["x_hat_arc"])
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="sfagg_observable_"))
     try:
@@ -636,6 +707,7 @@ def main() -> int:
         test_stats()
         test_from_run(tmp)
         test_delta_columns()
+        test_delta_vshape()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -473,7 +473,7 @@ def fatal_materials(ss: sfsec.SectionSet,
         "weights_sha256": ss.weights_sha256,
         "section_ids": list(ss.ids),
         "total_length_m": round(ss.total_length_m, 6),
-        # `as_meta()` の疎な形ではなく 15 キー全部 (実装 #6 残件 2)。
+        # `as_meta()` の疎な形ではなく全キー (実装 #6 残件 2。Phase A の δ、Phase C-ex の delta_model も含む)。
         "aggregation": {k: getattr(p, k)
                         for k in sorted(sfsec.AggregationParams.__dataclass_fields__)},
         "environment": sfenv.EnvParam.from_sections_meta(ss.meta).as_meta(),

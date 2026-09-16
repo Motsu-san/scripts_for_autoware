@@ -151,6 +151,8 @@ def synth_rows(ss: sfsec.SectionSet, run_id: str = "synth",
             "regress_resid_rms_m": 0.012,
             "delta_ms_applied": float("nan") if delta_ms is None else float(delta_ms),
             "v_entry": 10.0, "v_exit": 10.0, "dv": 0.0, "dv_over_D": dvd,
+            # Phase C-ex: 合成では単調とみなし、回帰勾配 = 端点式。当て方は既定 (regress_slope)
+            "dv_over_D_reg": dvd, "delta_model_applied": "regress_slope",
             "coverage": 1.0, "contiguous": True, "env_all_zero": True, "v_min": 9.5,
             "wz_abs_p99": 0.012, "wz_abs_max": 0.018, "wz_over_node_gate_frac": 0.02,
             "lat_range_m": 0.3, "lat_off_med_m": -0.15, "lat_off_mean_m": -0.14,

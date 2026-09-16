@@ -137,6 +137,18 @@ def test_fatal_materials(tmp: Path) -> None:
     ss_delta2.doc["meta"]["aggregation"] = dict(sfsec.DEFAULT_AGGREGATION, delta_ms=44.0)
     check("δ の値ごとに別 digest (同じ δ なら同じ)",
           fatal_digest(ss_delta2) != fatal_digest(ss_delta))
+    # Phase C-ex: δ の **当て方** も観測量の値を動かすので fatal 材料。
+    ss_dm = ta.synth_sectionset()
+    ss_dm.doc["meta"]["aggregation"] = dict(sfsec.DEFAULT_AGGREGATION, delta_ms=45.9,
+                                            delta_model="endpoint")
+    check("aggregation に delta_model が入る (Phase C-ex)", "delta_model" in base["aggregation"])
+    check("delta_model を変えると digest が割れる",
+          fatal_digest(ss_dm) != fatal_digest(ss_delta))
+    ss_dm2 = ta.synth_sectionset()
+    ss_dm2.doc["meta"]["aggregation"] = dict(sfsec.DEFAULT_AGGREGATION, delta_ms=45.9,
+                                             delta_model="regress_slope")
+    check("delta_model を既定値で明記しても digest は同じ",
+          fatal_digest(ss_dm2) == fatal_digest(ss_delta))
 
     # ★これが #6 残件 2 の実質的な合格基準: 既定値を書いた yaml と書いていない
     #   yaml が同じ digest になること。疎な `as_meta()` をそのまま材料にすると割れる。

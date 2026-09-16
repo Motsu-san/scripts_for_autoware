@@ -138,6 +138,19 @@ class AggregationParams:
     # 背景と適用範囲は `sfagg.observable` の「δ 補正」節。
     delta_ms: Optional[float] = None
 
+    # δ の当て方 (Phase C-ex §3.2 / §9-1)。回帰推定量 `x_hat_regress_*` の傾きに δ が与える
+    # バイアスは δ × 「車輪速 v を車輪距離 W で回帰した勾配」(`dv_over_D_reg`)。
+    #   regress_slope  その勾配を使う (既定)。速度が区間内で折り返す窓でも正しい
+    #   endpoint       区間端 2 点の速度差 Δv/D を使う (Phase A 〜 2026-09-16 の流儀)。
+    #                  速度が単調に変わる窓では regress_slope とほぼ一致するが、V 字では
+    #                  過小補正になる (0721_151355 で −0.059%)。旧 passes.csv の再現用
+    # 観測量の値そのものを動かすので WINDOW_KEYS (= fatal)。
+    delta_model: str = "regress_slope"
+
+    def __post_init__(self) -> None:
+        if self.delta_model not in DELTA_MODELS:
+            raise ValueError(f"delta_model は {DELTA_MODELS} のどれか: {self.delta_model!r}")
+
     @property
     def max_dheading_rad(self) -> float:
         return math.radians(self.max_dheading_deg)
@@ -187,9 +200,14 @@ _EXTRA_KEY_DEFAULTS: dict = {
     "max_imu_gap_s": DEFAULT_MAX_IMU_GAP_S,
     # δ は未設定 (None) なら書かない。設定した構成の yaml にだけ現れる。
     "delta_ms": None,
+    # δ の当て方。既定 (regress_slope) なら書かない。
+    "delta_model": "regress_slope",
 }
 
-# `AggregationParams` の 17 キーのうち 16 を 2 群に分ける (`max_lat_offset_m` だけ
+# `AggregationParams.delta_model` の取りうる値。先頭が既定。
+DELTA_MODELS: tuple[str, ...] = ("regress_slope", "endpoint")
+
+# `AggregationParams` の 18 キーのうち 17 を 2 群に分ける (`max_lat_offset_m` だけ
 # どちらにも入れていない)。**意味が違う**ので、Stage 1 の記録と
 # 食い違ったときの重さも違う (実装 #7 の `sfagg.config` がこの分割で fatal / warn を決める)。
 #
@@ -204,7 +222,9 @@ WINDOW_KEYS: tuple[str, ...] = (
     "observable", "boundary", "lateral_gate_m", "max_dheading_deg",
     "boundary_eps_m", "clamp_trim_m", "max_gap_samples", "weights",
     # Phase A: δ は x̂ の値そのものを動かすので窓側 (食い違ったら再抽出)。
-    "delta_ms")
+    "delta_ms",
+    # Phase C-ex: δ の当て方も観測量の値を動かす (同上)。
+    "delta_model")
 GATE_KEYS: tuple[str, ...] = (
     "min_coverage", "min_speed", "max_wz", "max_lat_range_m",
     "max_pose_gap_s", "max_vel_gap_s", "max_imu_gap_s")

@@ -340,6 +340,37 @@ def regress_x_hat(sig: "RunSignals", idx: np.ndarray, *, depvar: str = "arc",
     return out
 
 
+def regress_dv_over_D(sig: "RunSignals", idx: np.ndarray,
+                      min_poses: int = DEFAULT_MIN_REGRESS_POSES) -> float:
+    """回帰推定量に整合する Δv/D [1/s] — 窓内の pose 時刻の車輪速 v_i を車輪距離 W_i で OLS した勾配。
+
+    車輪系列が pose に対して δ 遅れているとき、正しい回帰は W_i の代わりに W(t_i+δ) ≈ W_i + δ·v_i
+    を使うことに相当する。v_i = b·W_i + c + e と分解すると W(t_i+δ) ≈ (1+δb)·W_i + const + δe で、
+    OLS の傾きは x̂_raw / (1+δb) になる。この b がここで返す量で、`delta_correct(x_raw, b, δ)`
+    にそのまま入る (端点式の Δv/D と同じ単位・同じ符号)。
+
+    速度が窓内で単調に変わるなら b ≈ Δv/D で端点式と一致する。**折り返す (V 字) と一致しない**
+    (Phase C-ex §3.2: 0721_151355 で b = 25e-3 に対し Δv/D = 10e-3、端点式は 0.059% 過小補正)。
+    `pose_wheel` と同じ pose (`idx`) と同じ W を使う。推定できなければ nan。
+    """
+    idx = np.asarray(idx, int)
+    if idx.size < min_poses:
+        return float("nan")
+    t = sig.t_pose_ns[idx]
+    t0 = int(t[0])
+    wd = np.asarray([integrate_velocity(sig.t_vel_ns, sig.v_wheel, t0, int(ti))
+                     if ti > t0 else 0.0 for ti in t], float)
+    vi = np.asarray([velocity_at(sig.t_vel_ns, sig.v_wheel, int(ti)) for ti in t], float)
+    ok = np.isfinite(wd) & np.isfinite(vi)
+    if ok.sum() < min_poses:
+        return float("nan")
+    wd, vi = wd[ok], vi[ok]
+    var = float(np.sum((wd - wd.mean()) ** 2))
+    if var <= 0:
+        return float("nan")
+    return float(np.sum((wd - wd.mean()) * (vi - vi.mean())) / var)
+
+
 def _p95_abs(a: np.ndarray) -> float:
     a = np.asarray(a, float)
     return float(np.percentile(np.abs(a), 95)) if a.size else float("nan")
@@ -374,6 +405,9 @@ PASSES_COLUMNS: tuple[str, ...] = (
     "delta_ms_applied",
     # δ バイアスの材料 (実装 #2 / #4)。**ゲートしない** (`P2_GATES` に入れない)
     "v_entry", "v_exit", "dv", "dv_over_D",
+    # Phase C-ex: 回帰推定量に整合する Δv/D (v を W で回帰した勾配 [1/s]) と、
+    # Stage 1 が実際に δ をどの式で当てたか (`AggregationParams.delta_model`)
+    "dv_over_D_reg", "delta_model_applied",
     # QC (ハードゲート)
     "coverage", "contiguous", "env_all_zero", "v_min",
     # QC (yaw / 区間同一性)
@@ -542,13 +576,18 @@ def compute_pass(sec: sfsec.Section, win: sfsec.PassWindow, sig: RunSignals,
     # dv_over_D は窓端の速度差 / 車輪距離で推定量の選び方と独立なので、両者は合成できる。
     # 区間ごとに当ててから長さ加重平均する順序を守ること (逆順だと区間ごとの Δv/D の
     # 違いが潰れる)。δ が未設定なら恒等写像で、raw 列と一致する。
+    # Phase C-ex (§3.2 / §9-1): 回帰推定量に当てる Δv/D は **回帰に整合する勾配**
+    # (`regress_dv_over_D`) を既定にした。端点式 (`dv_over_D`) は速度が単調な窓でしか
+    # 正しくない。どちらを当てたかは `delta_model_applied` 列に残す (Stage 2 が検算に使う)。
     delta_s = None if params.delta_ms is None else float(params.delta_ms) * 1e-3
+    dv_over_d_reg = regress_dv_over_D(sig, core)
+    dv_for_reg = dv_over_d_reg if params.delta_model == "regress_slope" else dv_over_d
     x_reg_arc_raw, x_reg_proj_raw = reg_arc["x_hat"], reg_proj["x_hat"]
     if delta_s is None:
         x_reg_arc, x_reg_proj = x_reg_arc_raw, x_reg_proj_raw
     else:
-        x_reg_arc = delta_correct(x_reg_arc_raw, dv_over_d, delta_s)
-        x_reg_proj = delta_correct(x_reg_proj_raw, dv_over_d, delta_s)
+        x_reg_arc = delta_correct(x_reg_arc_raw, dv_for_reg, delta_s)
+        x_reg_proj = delta_correct(x_reg_proj_raw, dv_for_reg, delta_s)
 
     values = {
         "t_entry_ns": t0, "t_exit_ns": t1, "duration_s": win.duration_s,
@@ -568,6 +607,7 @@ def compute_pass(sec: sfsec.Section, win: sfsec.PassWindow, sig: RunSignals,
         "regress_resid_rms_m": reg_arc["resid_rms_m"],
         "delta_ms_applied": float("nan") if params.delta_ms is None else float(params.delta_ms),
         "v_entry": v_entry, "v_exit": v_exit, "dv": dv, "dv_over_D": dv_over_d,
+        "dv_over_D_reg": dv_over_d_reg, "delta_model_applied": params.delta_model,
         "coverage": win.coverage, "contiguous": bool(win.contiguous),
         "env_all_zero": env_all_zero,
         "v_min": float(vv.min()) if vv.size else float("nan"),
@@ -695,6 +735,13 @@ def compute_run(ss: sfsec.SectionSet, sig: RunSignals,
 # `config_fingerprint` の fatal 材料に入れる**ことで引き受けた。δ が変われば
 # fingerprint が割れ、混ぜられなくなる。それが正しい挙動 (δ は構成の定数)。
 #
+# **δ の当て方 (Phase C-ex 2026-09-16、`AggregationParams.delta_model`):**
+#   上の式の Δv/D は端点推定量 d_arc/d_wheel には厳密だが、回帰推定量の傾きには
+#   「v を W で回帰した勾配」が入る (`regress_dv_over_D`)。速度が単調な窓では両者は
+#   ほぼ一致するが、区間内で折り返す窓では端点式が過小補正になる (0721_151355 −0.059%)。
+#   既定 `regress_slope` は勾配を使う。`endpoint` は旧流儀の再現用。どちらを使ったかは
+#   passes.csv の `delta_model_applied` に残り、`config_fingerprint` の材料にも入る。
+#
 # 現在の適用範囲:
 #   * `x_hat_regress_arc` / `x_hat_regress` に**当てる** (主の観測量)
 #   * `x_hat_arc` / `x_hat_chord` (端点) には**当てない** —— 旧観測量との対比用に残す
@@ -716,6 +763,9 @@ def delta_bias_frac(dv_over_D: float, delta_s: float) -> float:
 
 def delta_correct(x_hat: float, dv_over_D: float, delta_s: float) -> float:
     """x̂_true = x̂ / (1 + δ·Δv/D) (doc §7.4)。
+
+    `dv_over_D` には端点式の Δv/D か、回帰に整合する勾配 (`regress_dv_over_D`) のどちらかを
+    入れる。どちらを入れるかは `AggregationParams.delta_model`。
 
     Δv ~= 0 の区間では恒等写像になる (副作用が無いことの確認は §7.4 の実測: 巡航区間の
     std は 0.9〜1.0 倍で動かず、Δv が大きい区間だけ 1.2〜2.0 倍に縮んだ)。

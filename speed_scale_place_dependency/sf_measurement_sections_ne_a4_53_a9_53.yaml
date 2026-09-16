@@ -250,6 +250,7 @@ meta:
     # (sf_delta_identity.py lag。独立な 4 経路 45.7 / 45.9 / 44.9 / 52.0 ms が一致)。
     # 別の車両・別日の構成ではこの値を流用せず、測り直してから書くこと。
     delta_ms: 45.9
+    delta_model: regress_slope
   # Phase B (2026-09-14): 運用 QC。**fingerprint の材料には入らない** (meta.qc は warn バケツ)。
   qc:
     # regress_gap = (x_hat_regress − x_hat_regress_arc)/x_hat_regress_arc [%] の走行ごとの帯。

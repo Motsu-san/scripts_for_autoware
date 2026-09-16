@@ -72,7 +72,8 @@ PASSES_INT_COLUMNS: tuple[str, ...] = (
     "n_imu_samples", "n_ndt_samples", "gap_samples_max", "n_env_samples",
     # Phase A。回帰に実際に入った pose 本数 (`min_poses` を下回ると推定不能)。
     "regress_n_poses")
-PASSES_STR_COLUMNS: tuple[str, ...] = ("run_id", "section_id", "reason", "env_hist")
+PASSES_STR_COLUMNS: tuple[str, ...] = ("run_id", "section_id", "reason", "env_hist",
+                                        "delta_model_applied")
 
 # passes.csv がこれを 1 つでも欠いていたら P2 は判定できない。
 REQUIRED_COLUMNS: tuple[str, ...] = (
@@ -503,6 +504,26 @@ def delta_ms_in_passes(tbl: PassTable) -> Optional[float]:
     return vals.pop()
 
 
+def delta_model_in_passes(tbl: PassTable) -> str:
+    """Stage 1 が δ をどの式で当てたか (`delta_model_applied` 列)。
+
+    列が無い / 空 (Phase C-ex より前の `sf_extract_run.py`) は **`endpoint`** として扱う。
+    当時はそれしか無かったので、これは推測ではなく事実の復元。1 走行の中で混在していたら
+    例外 (`delta_ms_in_passes` と同じ理由)。
+    """
+    vals = set()
+    for sid in tbl.ids:
+        v = tbl[sid].get("delta_model_applied")
+        if isinstance(v, str) and v.strip():
+            vals.add(v.strip())
+    if not vals:
+        return "endpoint"
+    if len(vals) > 1:
+        raise AggregateError(
+            f"passes.csv の中で delta_model が揃っていない: {sorted(vals)}。再抽出すること")
+    return vals.pop()
+
+
 def check_delta_against_config(tbl: PassTable,
                                params: sfsec.AggregationParams) -> None:
     """`passes.csv` に当たっている δ と、構成の `delta_ms` が一致することを確かめる。
@@ -523,6 +544,16 @@ def check_delta_against_config(tbl: PassTable,
     if applied is None and want is None:
         return
     if applied is not None and want is not None and abs(applied - want) <= 1e-9:
+        # δ の値が揃っていても **当て方** が違えば別の観測量 (Phase C-ex)。
+        model = delta_model_in_passes(tbl)
+        if model != params.delta_model:
+            raise AggregateError(
+                "δ の当て方の食い違い: passes.csv と構成 "
+                "(sections.yaml の meta.aggregation.delta_model) が違う\n"
+                f"  passes.csv (delta_model_applied): {model}\n"
+                f"  構成 (meta.aggregation.delta_model): {params.delta_model}\n"
+                "  当て方は観測量の一部 (config_fingerprint の材料) なので、"
+                "**同じ sections.yaml で再抽出すること**")
         return
     fmt = lambda v: "無し" if v is None else f"{v:g} ms"  # noqa: E731
     raise AggregateError(
@@ -730,12 +761,20 @@ def delta_qc(tbl: PassTable, ss: sfsec.SectionSet, rv: RunValue,
     """
     w = ss.weights()
     ids = list(ss.ids)
-    dvd = {i: float(tbl[i].get("dv_over_D", float("nan"))) if tbl.get(i) else float("nan")
-           for i in ids}
+    dvd_end = {i: float(tbl[i].get("dv_over_D", float("nan"))) if tbl.get(i) else float("nan")
+               for i in ids}
+    dvd_reg = {i: float(tbl[i].get("dv_over_D_reg", float("nan"))) if tbl.get(i) else float("nan")
+               for i in ids}
+    # Phase C-ex: 回帰推定量に当たっている Δv/D は passes.csv の記録 (`delta_model_applied`)
+    # に従って選ぶ。端点推定量の what-if は端点式のまま。
+    model = delta_model_in_passes(tbl)
+    use_reg = rv.estimator in _DELTA_APPLIED_ESTIMATORS and model == "regress_slope"
+    dvd = dvd_reg if use_reg else dvd_end
+    dvd_column = "dv_over_D_reg" if use_reg else "dv_over_D"
     have = [i for i in ids if np.isfinite(dvd[i])]
     if not have:
         return {"note": DELTA_QC_NOTE, "available": False,
-                "reason": ("passes.csv に dv_over_D 列が無い (実装 #4 より前の "
+                "reason": (f"passes.csv に {dvd_column} 列が無い (古い "
                            "sf_extract_run.py で作られた)。再抽出すれば出る")}
 
     # **補正前の列**から出発する (Phase A)。回帰推定量は Stage 1 で既に δ が
@@ -761,6 +800,12 @@ def delta_qc(tbl: PassTable, ss: sfsec.SectionSet, rv: RunValue,
         # passes.csv に記録された δ [ms]。構成の delta_ms と食い違っていたら
         # 「再抽出していない passes.csv」なので、検算は失敗する側に倒れる。
         "delta_ms_in_passes": _jsonable(applied_ms[0] if applied else None),
+        # Phase C-ex: どの式で当てたか / 検算に使った列。`dv_over_D_*` は使った列の値。
+        # 端点式の値は `dv_over_D_endpoint_by_section` に併記する (両流儀の差を後から読める)。
+        "delta_model": model,
+        "dv_over_D_column": dvd_column,
+        "dv_over_D_endpoint_by_section": _jsonable({i: dvd_end[i] for i in ids}),
+        "dv_over_D_reg_by_section": _jsonable({i: dvd_reg[i] for i in ids}),
         "n_sections_with_dv": len(have),
         "dv_over_D_by_section": _jsonable({i: dvd[i] for i in ids}),
         "dv_over_D_weighted_mean": _jsonable(dvd_w),

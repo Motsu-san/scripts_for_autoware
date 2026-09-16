@@ -158,7 +158,8 @@ def print_delta_qc(qc: dict) -> None:
         return
     print(f"\n[δ QC] Δv/D 加重平均 {qc['dv_over_D_weighted_mean']:+.5f} /s   "
           f"|Δv/D| 最大 {qc['dv_over_D_absmax']:.5f} /s   "
-          f"感度 {qc['sensitivity_pct_per_ms']:+.5f} % / δ 1 ms")
+          f"感度 {qc['sensitivity_pct_per_ms']:+.5f} % / δ 1 ms   "
+          f"[{qc.get('delta_model', 'endpoint')}: {qc.get('dv_over_D_column', 'dv_over_D')}]")
     applied = bool(qc.get("delta_applied_in_observable"))
     if qc.get("delta_s") is None:
         # **構成が δ 未設定でも、passes.csv には δ が当たっていることがある。**
