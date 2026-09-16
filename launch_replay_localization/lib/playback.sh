@@ -2,13 +2,13 @@
 
 run_with_playback_log() {
     if [ -n "$LAUNCH_LOG_FILE" ]; then
-        if [ -r /dev/tty ]; then
+        if { : < /dev/tty; } 2>/dev/null; then   # -r は権限しか見ず、制御端末が無いと open が ENXIO で落ちる
             "$@" </dev/tty > >(tee -a "$LAUNCH_LOG_FILE") 2>&1 &
         else
             "$@" > >(tee -a "$LAUNCH_LOG_FILE") 2>&1 &
         fi
     else
-        if [ -r /dev/tty ]; then
+        if { : < /dev/tty; } 2>/dev/null; then   # -r は権限しか見ず、制御端末が無いと open が ENXIO で落ちる
             "$@" </dev/tty &
         else
             "$@" &
