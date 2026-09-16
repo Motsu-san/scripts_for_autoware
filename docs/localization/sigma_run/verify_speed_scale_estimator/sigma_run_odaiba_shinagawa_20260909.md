@@ -407,6 +407,8 @@ x̂ とは無関係な経路で δ を直接測る。$v_{pose}(t) = \hat{x}\,v_{
 
 ### 7.4 検証③ — 補正の効果
 
+> **2026-09-16 追記（Phase C-ex §3.2 / §10）:** ここの補正式 $\hat{x}/(1+\delta\,\Delta v/D)$ の $\Delta v/D$ は端点推定量には厳密だが、回帰推定量 `regress_arc` には「$v$ を $W$ で回帰した勾配」が整合する量。速度が窓内で折り返す走行（`0721_151355`）で端点式は 0.06% 過小補正だった。`AggregationParams.delta_model` を `regress_slope`（既定）にして全走行を再処理済み。端点式は `endpoint` で再現できる。
+
 $\hat{x}_{true} = \hat{x} / (1 + \delta\,\Delta v/D)$、δ = 45.9 ms:
 
 | 区間 | Δv レンジ [m/s] | 補正前 std | 補正後 std | 縮小 |
