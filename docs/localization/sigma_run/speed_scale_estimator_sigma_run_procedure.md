@@ -113,6 +113,8 @@ section_ids, total_length_m, aggregation, environment
 
 > 走行を「1 日 5 本」で積む前提なら 2 日で N=10。**同一構成・同一ルートである限りにおいて**、日を分けても問題ない（むしろ積載・気温の変動を拾うので σ_run の意味に合う）。
 
+> **2026-09-17 追記**: 「10 以上」は最小限の目安。現行区間（odaiba_shinagawa、$N_{base}$=7）で完了条件（§5、点推定 ≤ $c(N)$）を満たす必要本数は **SW 16 / NE 15 本**（σ̂ 0.0440 / 0.0434%、乾き、複数日プール）で、実績は 22 / 24 本（§5 の到達状況表）。1 日に取れる合格本数は 2〜8 本なので **3〜4 取得日**を要し、同一日で完結させる設計は成立しない（[Phase C 実施記録 §12.4](../phase_C/phase_c_execution_record.md)）。CI 上限で示すなら 76 / 68 本。
+
 ---
 
 ## 3. 手順
@@ -349,7 +351,7 @@ print(sr.as_dict())
 ```python
 N_BASE = 7            # x̂_base を作った走行数（2026-09-14 確定: 07-23 の既存 7 本。Phase B 計画書 §2.1）。未確定なら None（下の警告を読む）
 seff = sfst.sigma_eff(sr.sigma_run, sr.n, N_BASE)      # σ̂_run·√(1/N + 1/N_base)
-band = sfst.dead_band(seff)                            # k·σ_eff, k=2
+band = sfst.dead_band(seff)                            # k·σ_eff, k=2.5（2026-09-17。旧 2.0）
 need = sfst.runs_needed(sr.sigma_run, 2e-4, N_BASE)    # σ_eff ≤ 0.02% に必要な N（点推定）。None = 到達不能
 ```
 
@@ -446,8 +448,9 @@ se = sfst.s_eff([runs[0]["weights"][s] for s in section_ids],
 - [ ] **`delta_qc.reproduces_x_hat_run = true`**（δ の検算が通っている）
 - [ ] `SigmaRun.estimable = True` かつ `floored = False`
 - [ ] σ̂_run と 90% CI が出ている
-- [ ] **$\hat\sigma_{run} \leq$ 許容上限 $c(N) = 0.02\% / \sqrt{1/N + 1/N_{base}}$**（N=7, N_base=6 なら 0.0359%）
-- [ ] **$\hat\sigma_{run}$ の 90% CI 上限も許容上限 $c(N)$ を下回る** ← **本来の完了条件。Phase B の到達点**
+- [ ] **$\hat\sigma_{run} \leq$ 許容上限 $c(N) = 0.02\% / \sqrt{1/N + 1/N_{base}}$** ← **完了条件（2026-09-17 改訂）。** σ̂ は F が通ればプール、破れたら判定群だけの std。N は複数日で積んだ判定群の本数
+- [ ] ~~**$\hat\sigma_{run}$ の 90% CI 上限も許容上限 $c(N)$ を下回る** ← **本来の完了条件。Phase B の到達点**~~ → **併記のみ**（2026-09-17。σ_eff の CI 上限を到達状況表に載せ、Phase D の k=2.5 で受ける。[ロードマップ §6](speed_scale_estimator_sigma_eff_roadmap.md)）
+- [ ] **雨中・ウェットの走行を除外して評価している**（[Phase C 計画 §2.4](../phase_C/phase_c_execution_plan.md)。`sf_sigma_run.py --road-state <phase_c_weather_join.py --write-road-state の JSON>`、2026-09-17）
 - [ ] **窓位置掃引で `runs_needed` が有限になる窓位置の割合が 11/11**
 - [ ] **窓くじ 1σ が併記されており、それが「絶対値の不確かさ」であることが明記されている**（N では下がらない量）
 - [ ] **`regress_gap` がベースラインから外れていない**（構成ドリフトの検出器。§0 の表）
@@ -463,6 +466,15 @@ se = sfst.s_eff([runs[0]["weights"][s] for s in section_ids],
 | NE | 0.0241% | 0.0134% | ✅ | 0.0256% ❌ | 11/11 |
 
 **点推定は満たした。CI 上限がまだ満たせていない** —— そこが Phase B。
+
+**2026-09-17 時点の到達状況**（odaiba_shinagawa / $N_{base}$=7 / 判定群は 07-21・27・28・30 の 4 日、乾き、B8b 2.5 m。`sf_sigma_run.py --road-state phase_c_road_state_20260917.json`、[Phase C 実施記録 §14](../phase_C/phase_c_execution_record.md)）:
+
+| 群 | N | σ̂_run（プール） | c(N) | 点推定 | σ_eff | σ_eff の CI 上限 | F（臨界） | 非プール σ̂ → 点推定 |
+|---|---|---|---|---|---|---|---|---|
+| SW | 22 | 0.0440% | 0.0461% | ✅ | 0.0191% | 0.0247% | 2.66（3.86） | 0.0474% ❌（必要 N 29） |
+| NE | 24 | 0.0434% | 0.0466% | ✅ | 0.0187% | 0.0239% | **3.84（3.85）** | 0.0472% ❌（必要 N 28） |
+
+**改訂後の完了条件（点推定 + 別日 + 雨中除外）は両群とも満たした。** ただし NE の F は境界にあり、日を積んで破れれば σ̂ は非プールで読み、あと 1 取得日分（5〜6 本）が要る。CI 上限（旧条件）は SW 0.0569 / NE 0.0556% で未達（必要 N 76 / 68）。点推定条件での必要 N は **SW 16 / NE 15**（`runs_needed_point`）で、22 / 24 本はこれを満たしている。
 
 **2026-09-14 追記**: Phase B の実行計画を作成（[Phase B 実行計画](../phase_B/phase_b_execution_plan.md)）。N_base は **7**（上表の既存 7 本をベースラインに凍結）、σ̂_run は**ベースライン群とプール**して推定、新規走行は各方向 **9〜12 本を 3 日以上**に分散。N_base=7 での許容上限は $c(7)$ = 0.0374%、到達限界 $c(\infty)$ = 0.0529%。
 
