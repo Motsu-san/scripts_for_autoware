@@ -750,7 +750,7 @@ sf_decide.py ... --emit-proposal --apply      # レビュー後、明示的に�
 | 2 | ベースライン `x̂_base` の初期値（無いと「x̂ − 適用値」が ε_map 込みになる。実測 +0.10%） | ~~**N≥6 のキャリブレーション走行フェーズ**を設け、その平均を台帳に固定~~ → **✅確定（2026-09-14 / [Phase B 計画書 §2.1](../phase_B/phase_b_execution_plan.md)）: odaiba_shinagawa の 07-23 既存 7 本（Phase A 構成で再抽出済）を群ごとにベースラインとする。N_base=7、x̂_base SW 0.997662 / NE 0.994853、fingerprint `d76a3af379db…` / `7b4abf21034c…`。台帳（#9）ができるまでは `baseline_<dir>.json` に置く** |
 | 3 | 区間境界の定義（厳密補間か pose インデックスか。ルート平均 SE は不変だが個々の区間は ±0.06% 動く） | **厳密補間で凍結**し sections.yaml `meta.aggregation.boundary` に記録 |
 | 4 | A10 双方向対が 1 組しか成立していない（勾配起因の方向差 0.13〜0.17% が x̂ に乗る。ただし時間不変なので差分で消える） | 現状のまま。ただし**走行のたびに同じ向きに走ること**を運用要件として明記（往復の混在は P2 の前提を壊す） |
-| 5 | `--apply` の適用対象は開発ワークスペースの yaml か車載のデプロイ済み config か | policy.yaml の `param_file` で指定。**車載の実効パスを指すこと**を手順書に明記 |
+| ~~5~~ | ~~`--apply` の適用対象は開発ワークスペースの yaml か車載のデプロイ済み config か~~ | policy.yaml の `param_file` で指定。**車載の実効パスを指すこと**を手順書に明記 → **✅解消（2026-09-17 / [Phase D 実施記録 §7.4](../phase_D/phase_d_execution_record.md)）**: 現行の `sample_sensor_kit_description/config/vehicle_velocity_converter.param.yaml` は **j6_gen2_15 / aip_x2_gen2 の実機値のコピー**（1.00038、2026-09-08 20:00:05 設定・以後不変）で、判定に使った 70 本の実 bag（最古 09-08 20:04:32）はすべてこの適用値。$G_{old}$ はこれで正しい |
 
 ---
 
