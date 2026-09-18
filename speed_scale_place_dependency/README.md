@@ -837,6 +837,18 @@ meta:
 
 ## Phase B — ベースラインとプール σ̂（`sf_sigma_run.py`、2026-09-14）
 
+> **2026-09-17 改訂（Phase C 実施記録 §14）— 完了条件は「σ̂_run の点推定 ≤ c(N)、かつ N に別日を含む」。**
+> 90% CI 上限は併記（合否に使わない）。σ̂ は F が通ればプール、破れたら判定群だけの std（F は診断）。
+> 雨中・ウェットは計画 §2.4 の路面ルールで判定群から外す（`--road-state`）。exit 0 は `complete_ok`。k の既定は 2.5。
+>
+> ```bash
+> python3 phase_c_weather_join.py --write-road-state phase_c_road_state_20260917.json      # 走行ごとの路面判定
+> python3 sf_sigma_run.py --baseline baseline_sw.json --runs 'runs_sw53_pb/*.run.json' \
+>     --sections sf_measurement_sections_sw_a4_53_a9_53.yaml \
+>     --road-state phase_c_road_state_20260917.json [--wet-policy default|strict] --json out.json
+> ```
+> 2026-09-17 の値（乾き）: SW N 22 σ̂ 0.0440% ≤ c 0.0461% ✅ / NE N 24 σ̂ 0.0434% ≤ c 0.0466% ✅（NE の F は 3.84 vs 3.85 の境界。破れると非プール 0.047% で ❌、必要 N 28〜29）。
+
 doc: `docs/localization/phase_B/phase_b_execution_plan.md`。Stage 3（`sf_decide.py`、#9）の**統計部分だけ**を
 先に切り出した読み出し専用 CLI。判定（Δ の有意性・提案 patch・台帳）はしない。
 

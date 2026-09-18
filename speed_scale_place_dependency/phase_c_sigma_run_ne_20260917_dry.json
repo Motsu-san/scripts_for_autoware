@@ -1,0 +1,359 @@
+{
+  "tool": "sf_sigma_run.py",
+  "label": "ne",
+  "x_column": "x_hat_run",
+  "lateral_correction": null,
+  "generated_at": "2026-09-17T10:58:24+09:00",
+  "baseline": "baseline_ne.json",
+  "baseline_run_ids": [
+    "114350",
+    "121127",
+    "124436",
+    "141716",
+    "144447",
+    "152009",
+    "163000"
+  ],
+  "run_ids": [
+    "0721_104752",
+    "0721_111510",
+    "0721_113457",
+    "0721_115927",
+    "0721_140054",
+    "0721_142650",
+    "0721_151355",
+    "0721_160540",
+    "0727_101932",
+    "0727_103950",
+    "0727_110627",
+    "0727_114631",
+    "0727_140333",
+    "0727_142835",
+    "0728_105126",
+    "0728_111330",
+    "0728_113029",
+    "0728_115747",
+    "0728_140219",
+    "0730_121357",
+    "0730_140834",
+    "0730_144847",
+    "0730_153951",
+    "0730_160637"
+  ],
+  "rejected": [
+    {
+      "run_id": "0728_150842",
+      "reason": "路面 雨中 (計画 §2.4、--wet-policy default)"
+    },
+    {
+      "run_id": "0728_154506",
+      "reason": "路面 雨中 (計画 §2.4、--wet-policy default)"
+    },
+    {
+      "run_id": "0728_162208",
+      "reason": "路面 雨中 (計画 §2.4、--wet-policy default)"
+    }
+  ],
+  "road_state": "phase_c_road_state_20260917.json",
+  "wet_policy": "default",
+  "group_key": "842693bf4551f9d7e3659c4584ff1eccea4bd5be0bb8024eb9e62c507c250e57@regress_arc",
+  "evaluation": {
+    "n_base": 7,
+    "n": 24,
+    "target": 0.0002,
+    "ci_level": 0.9,
+    "f_level": 0.95,
+    "sigma_base": {
+      "n": 7,
+      "x_bar": 0.9948749050262858,
+      "sigma_run": 0.00024091233072714223,
+      "sigma_run_raw": 0.00024091233072714223,
+      "sigma_run_ci_lo": 0.00016630082931716532,
+      "sigma_run_ci_hi": 0.0004614502961414728,
+      "ci_level": 0.9,
+      "df": 6,
+      "floored": false,
+      "estimable": true,
+      "source": "runs",
+      "reason": ""
+    },
+    "sigma_cur": {
+      "n": 24,
+      "x_bar": 0.9948727521870833,
+      "sigma_run": 0.0004718502995569321,
+      "sigma_run_raw": 0.0004718502995569321,
+      "sigma_run_ci_lo": 0.0003815634534675551,
+      "sigma_run_ci_hi": 0.000625445972463059,
+      "ci_level": 0.9,
+      "df": 23,
+      "floored": false,
+      "estimable": true,
+      "source": "runs",
+      "reason": ""
+    },
+    "sigma_pooled": {
+      "n": 24,
+      "x_bar": 0.9948727521870833,
+      "sigma_run": 0.0004342657189894595,
+      "sigma_run_raw": 0.0004342657189894595,
+      "sigma_run_ci_lo": 0.0003584835304546242,
+      "sigma_run_ci_hi": 0.0005557318649679277,
+      "ci_level": 0.9,
+      "df": 29,
+      "floored": false,
+      "estimable": true,
+      "source": "pooled",
+      "reason": "",
+      "n_base": 7,
+      "x_bar_base": 0.9948749050262858,
+      "s_base": 0.00024091233072714223,
+      "s_cur": 0.0004718502995569321,
+      "f_ratio": 3.8361043438413693,
+      "f_crit": 3.848619395857895,
+      "f_level": 0.95,
+      "f_ok": true
+    },
+    "c_n": 0.00046559015619790237,
+    "c_inf": 0.0005291502622129182,
+    "c_ref": 0.00037416573867739413,
+    "ref_point_ok": false,
+    "ref_ci_ok": false,
+    "f_up_pooled": 1.2797046616093048,
+    "sigma_used": 0.0004342657189894595,
+    "sigma_used_source": "pooled",
+    "sigma_used_df": 29,
+    "sigma_used_ci_hi": 0.0005557318649679277,
+    "point_ok": true,
+    "point_ok_pooled": true,
+    "point_ok_nonpooled": false,
+    "ci_ok": false,
+    "pooled_ok": false,
+    "nonpooled_ok": false,
+    "f_ok": true,
+    "sigma_eff_pooled": 0.0001865442012501965,
+    "sigma_eff_ci_hi": 0.00023872148393606075,
+    "dead_band": 0.0004663605031254912,
+    "dead_band_ci_hi": 0.0005968037098401519,
+    "runs_needed_point_nonpooled": 28,
+    "delta": -2.1528392025738086e-06,
+    "k": 2.5,
+    "runs_needed_point": 15,
+    "runs_needed_ci_nonpooled": 72,
+    "runs_needed_ci_pooled": 68,
+    "sigma_pass": {
+      "3": 0.0001693891564762823,
+      "5": 0.000214406521794594,
+      "7": 0.0002469217366520159,
+      "9": 0.00027188159751559155,
+      "12": 0.00030034610730358973,
+      "15": 0.00032183214094380023,
+      "20": 0.00034816744115887807
+    },
+    "n_days": 4,
+    "multi_day": true,
+    "complete_ok": true
+  },
+  "days": {
+    "days": {
+      "2026-07-21": {
+        "n": 8,
+        "mean": 0.995224184692,
+        "std": 0.0005592162395949697
+      },
+      "2026-07-27": {
+        "n": 6,
+        "mean": 0.9947440911023334,
+        "std": 0.0003348334742369188
+      },
+      "2026-07-28": {
+        "n": 5,
+        "mean": 0.9947122912388,
+        "std": 0.00016968690733370117
+      },
+      "2026-07-30": {
+        "n": 5,
+        "mean": 0.9946253144292001,
+        "std": 0.0004282973398751381
+      }
+    },
+    "n_days": 4,
+    "between_day_std": 0.00026985404214494615,
+    "within_day_std": 0.00042417896737069477
+  },
+  "regress_gap_band": {
+    "lo_pct": -0.0669,
+    "hi_pct": -0.0222,
+    "baseline_pct": -0.04,
+    "source": "runs_ne53_pa (odaiba_shinagawa NE / 2026-07-23 / 7 走行 / fingerprint 7b4abf21034c)"
+  },
+  "regress_gap_check": [
+    {
+      "run_id": "0721_104752",
+      "regress_gap_pct": -0.03787522722364017,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_111510",
+      "regress_gap_pct": -0.02792892497810138,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_113457",
+      "regress_gap_pct": -0.045810013298810424,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_115927",
+      "regress_gap_pct": -0.05264360370110839,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_140054",
+      "regress_gap_pct": -0.00799776810523182,
+      "inside": false,
+      "date": "2026-07-21",
+      "stage2_inside": false
+    },
+    {
+      "run_id": "0721_142650",
+      "regress_gap_pct": -0.042339664912508804,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_151355",
+      "regress_gap_pct": -0.04745097979196888,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_160540",
+      "regress_gap_pct": -0.026017780425012703,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_101932",
+      "regress_gap_pct": -0.04276509498869285,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_103950",
+      "regress_gap_pct": -0.04949364029853515,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_110627",
+      "regress_gap_pct": -0.022224927534715576,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_114631",
+      "regress_gap_pct": -0.026769207570434092,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_140333",
+      "regress_gap_pct": -0.014372524487221624,
+      "inside": false,
+      "date": "2026-07-27",
+      "stage2_inside": false
+    },
+    {
+      "run_id": "0727_142835",
+      "regress_gap_pct": -0.02315846397789237,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0728_105126",
+      "regress_gap_pct": -0.04230334063770089,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0728_111330",
+      "regress_gap_pct": -0.036795998469410625,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0728_113029",
+      "regress_gap_pct": -0.03907260987009944,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0728_115747",
+      "regress_gap_pct": -0.03917283490191711,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0728_140219",
+      "regress_gap_pct": -0.051804278703852305,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0730_121357",
+      "regress_gap_pct": -0.036530156289644185,
+      "inside": true,
+      "date": "2026-07-30",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0730_140834",
+      "regress_gap_pct": -0.03338100736992257,
+      "inside": true,
+      "date": "2026-07-30",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0730_144847",
+      "regress_gap_pct": -0.021539496815569117,
+      "inside": false,
+      "date": "2026-07-30",
+      "stage2_inside": false
+    },
+    {
+      "run_id": "0730_153951",
+      "regress_gap_pct": -0.018445028411705547,
+      "inside": false,
+      "date": "2026-07-30",
+      "stage2_inside": false
+    },
+    {
+      "run_id": "0730_160637",
+      "regress_gap_pct": -0.027774058746384337,
+      "inside": true,
+      "date": "2026-07-30",
+      "stage2_inside": true
+    }
+  ]
+}

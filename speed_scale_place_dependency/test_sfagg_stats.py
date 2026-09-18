@@ -262,17 +262,19 @@ def test_sigma_eff() -> None:
           f"{sfst.runs_needed(5e-4, 2.0e-4, 30)}")
 
     # 設計 §レポート例 (Δ=+0.043% / k·σ_eff=0.028% / k=2, N=7, σ_run=0.037%) の再現。
+    # 既定 k は 2026-09-17 に 2.5 になった (Phase C 実施記録 §14) ので、例の再現は k=2.0 を明示する。
+    check("既定 k は 2.5 (2026-09-17)", sfst.DEFAULT_K == 2.5, f"{sfst.DEFAULT_K}")
     # 0.028% は N_base を数えていない側 (σ̂/√7) で出る。ベースラインを本ツールの
     # N_base=6 走行から取ると 0.041% に広がる —— **判定が通りにくくなる** ので、
     # #9 が σ_eff を出すときは N_base の有無を必ずレポートに書く必要がある。
     se_no_base = sfst.sigma_eff(3.7e-4, 7, None)
     check("設計のレポート例 k·σ_eff = 0.028% を再現 (N_base 無し)",
-          abs(100 * sfst.dead_band(se_no_base) - 0.028) < 0.0005,
-          f"{100*sfst.dead_band(se_no_base):.4f}%")
+          abs(100 * sfst.dead_band(se_no_base, k=2.0) - 0.028) < 0.0005,
+          f"{100*sfst.dead_band(se_no_base, k=2.0):.4f}%")
     se_base = sfst.sigma_eff(3.7e-4, 7, 6)
     check("N_base=6 を数えると 0.041% に広がる",
-          abs(100 * sfst.dead_band(se_base) - 0.041) < 0.001,
-          f"{100*sfst.dead_band(se_base):.4f}%")
+          abs(100 * sfst.dead_band(se_base, k=2.0) - 0.041) < 0.001,
+          f"{100*sfst.dead_band(se_base, k=2.0):.4f}%")
 
 
 # ---------------------------------------------------------------------------

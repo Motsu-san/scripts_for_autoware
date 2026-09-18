@@ -1,0 +1,336 @@
+{
+  "tool": "sf_sigma_run.py",
+  "label": "sw",
+  "x_column": "x_hat_run",
+  "lateral_correction": null,
+  "generated_at": "2026-09-16T18:59:58+09:00",
+  "baseline": "baseline_sw.json",
+  "baseline_run_ids": [
+    "113252",
+    "120221",
+    "123714",
+    "140755",
+    "143704",
+    "150721",
+    "162105"
+  ],
+  "run_ids": [
+    "0721_100711",
+    "0721_104036",
+    "0721_110548",
+    "0721_112717",
+    "0721_114536",
+    "0721_142012",
+    "0721_150354",
+    "0721_155417",
+    "0727_100817",
+    "0727_103129",
+    "0727_105816",
+    "0727_113745",
+    "0727_135524",
+    "0727_142005",
+    "0728_112335",
+    "0728_115004",
+    "0728_150229",
+    "0728_161354",
+    "0730_143928",
+    "0730_155600"
+  ],
+  "rejected": [
+    {
+      "run_id": "0721_135214",
+      "reason": "P2 棄却: 区間 ['sf_044'] / ゲート {'lat_range_m': 1}"
+    },
+    {
+      "run_id": "0721_144146",
+      "reason": "P2 棄却: 区間 ['sf_044', 'sf_102'] / ゲート {'wz_abs_max': 2}"
+    },
+    {
+      "run_id": "0728_104509",
+      "reason": "P2 棄却: 区間 ['sf_102'] / ゲート {'wz_abs_max': 1}"
+    },
+    {
+      "run_id": "0728_110201",
+      "reason": "P2 棄却: 区間 ['sf_102'] / ゲート {'v_min': 1}"
+    },
+    {
+      "run_id": "0728_135552",
+      "reason": "P2 棄却: 区間 ['sf_102'] / ゲート {'lat_off_med_m': 1}"
+    },
+    {
+      "run_id": "0728_153028",
+      "reason": "P2 棄却: 区間 ['sf_044', 'sf_102'] / ゲート {'v_min': 2}"
+    },
+    {
+      "run_id": "0730_120520",
+      "reason": "P2 棄却: 区間 ['sf_102'] / ゲート {'lat_off_med_m': 1}"
+    },
+    {
+      "run_id": "0730_140133",
+      "reason": "P2 棄却: 区間 ['sf_102'] / ゲート {'lat_off_med_m': 1}"
+    },
+    {
+      "run_id": "0730_153233",
+      "reason": "P2 棄却: 区間 ['sf_102'] / ゲート {'lat_off_med_m': 1}"
+    }
+  ],
+  "group_key": "46fbe13fee63aca20e3dcbec2735d7df83573a519fc534b988047bc50bdc8e38@regress_arc",
+  "evaluation": {
+    "n_base": 7,
+    "n": 20,
+    "target": 0.0002,
+    "ci_level": 0.9,
+    "f_level": 0.95,
+    "sigma_base": {
+      "n": 7,
+      "x_bar": 0.9976614463851209,
+      "sigma_run": 0.00029050490057848106,
+      "sigma_run_raw": 0.00029050490057848106,
+      "sigma_run_ci_lo": 0.00020053438419314213,
+      "sigma_run_ci_hi": 0.0005564413079142825,
+      "ci_level": 0.9,
+      "df": 6,
+      "floored": false,
+      "estimable": true,
+      "source": "runs",
+      "reason": ""
+    },
+    "sigma_cur": {
+      "n": 20,
+      "x_bar": 0.9971206351698502,
+      "sigma_run": 0.0006247725603199305,
+      "sigma_run_raw": 0.0006247725603199305,
+      "sigma_run_ci_lo": 0.0004960228839864637,
+      "sigma_run_ci_hi": 0.0008561948128489824,
+      "ci_level": 0.9,
+      "df": 19,
+      "floored": false,
+      "estimable": true,
+      "source": "runs",
+      "reason": ""
+    },
+    "sigma_pooled": {
+      "n": 20,
+      "x_bar": 0.9971206351698502,
+      "sigma_run": 0.0005629505439736738,
+      "sigma_run_raw": 0.0005629505439736738,
+      "sigma_run_ci_lo": 0.00045871551602649817,
+      "sigma_run_ci_hi": 0.0007363668327154856,
+      "ci_level": 0.9,
+      "df": 25,
+      "floored": false,
+      "estimable": true,
+      "source": "pooled",
+      "reason": "F=4.63 > F_crit=3.88: 判定群の分散がベースラインより大きい (等分散が破れている。プールせず判定群のみで読むこと)",
+      "n_base": 7,
+      "x_bar_base": 0.9976614463851209,
+      "s_base": 0.00029050490057848106,
+      "s_cur": 0.0006247725603199305,
+      "f_ratio": 4.625268710373645,
+      "f_crit": 3.8844120320591173,
+      "f_level": 0.95,
+      "f_ok": false
+    },
+    "c_n": 0.00045542003404264885,
+    "c_inf": 0.0005291502622129182,
+    "c_ref": 0.00037416573867739413,
+    "ref_point_ok": false,
+    "ref_ci_ok": false,
+    "f_up_pooled": 1.3080488874168696,
+    "point_ok": false,
+    "pooled_ok": false,
+    "nonpooled_ok": false,
+    "f_ok": false,
+    "sigma_eff_pooled": 0.0002472225646186461,
+    "dead_band": 0.0004944451292372922,
+    "delta": -0.0005408112152707201,
+    "k": 2.0,
+    "runs_needed_point": null,
+    "runs_needed_ci_nonpooled": null,
+    "runs_needed_ci_pooled": null,
+    "sigma_pass": {
+      "3": 0.0001693891564762823,
+      "5": 0.000214406521794594,
+      "7": 0.0002469217366520159,
+      "9": 0.00027188159751559155,
+      "12": 0.00030034610730358973,
+      "15": 0.00032183214094380023,
+      "20": 0.00034816744115887807
+    }
+  },
+  "days": {
+    "days": {
+      "2026-07-21": {
+        "n": 8,
+        "mean": 0.9973777134225481,
+        "std": 0.0004548143979843551
+      },
+      "2026-07-27": {
+        "n": 6,
+        "mean": 0.9972731474671025,
+        "std": 0.0004266922089716387
+      },
+      "2026-07-28": {
+        "n": 4,
+        "mean": 0.9962548826369424,
+        "std": 0.0004591779642233293
+      },
+      "2026-07-30": {
+        "n": 2,
+        "mean": 0.9973662903331155,
+        "std": 0.0007990872163252034
+      }
+    },
+    "n_days": 4,
+    "between_day_std": 0.000544103193648145,
+    "within_day_std": 0.00047627445803744483
+  },
+  "regress_gap_band": {
+    "lo_pct": -0.069,
+    "hi_pct": -0.0328,
+    "baseline_pct": -0.0455,
+    "source": "runs_sw53_pa (odaiba_shinagawa SW / 2026-07-23 / 7 走行 / fingerprint d76a3af379db)"
+  },
+  "regress_gap_check": [
+    {
+      "run_id": "0721_100711",
+      "regress_gap_pct": -0.028982915915264355,
+      "inside": false,
+      "date": "2026-07-21",
+      "stage2_inside": false
+    },
+    {
+      "run_id": "0721_104036",
+      "regress_gap_pct": -0.0530867866220992,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_110548",
+      "regress_gap_pct": -0.06189673803175195,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_112717",
+      "regress_gap_pct": -0.03852900836952383,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_114536",
+      "regress_gap_pct": -0.04105138016781631,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_142012",
+      "regress_gap_pct": -0.05469557697130383,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_150354",
+      "regress_gap_pct": -0.05122961674898776,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0721_155417",
+      "regress_gap_pct": -0.060996461180184126,
+      "inside": true,
+      "date": "2026-07-21",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_100817",
+      "regress_gap_pct": -0.042861482432948024,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_103129",
+      "regress_gap_pct": -0.04634685504902415,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_105816",
+      "regress_gap_pct": -0.03961209856578677,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_113745",
+      "regress_gap_pct": -0.055292138411988836,
+      "inside": true,
+      "date": "2026-07-27",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0727_135524",
+      "regress_gap_pct": -0.03116854984227782,
+      "inside": false,
+      "date": "2026-07-27",
+      "stage2_inside": false
+    },
+    {
+      "run_id": "0727_142005",
+      "regress_gap_pct": -0.026601208411549532,
+      "inside": false,
+      "date": "2026-07-27",
+      "stage2_inside": false
+    },
+    {
+      "run_id": "0728_112335",
+      "regress_gap_pct": -0.04915546617179574,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0728_115004",
+      "regress_gap_pct": -0.03747629221487184,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0728_150229",
+      "regress_gap_pct": -0.05008007492580573,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0728_161354",
+      "regress_gap_pct": -0.044589720630869766,
+      "inside": true,
+      "date": "2026-07-28",
+      "stage2_inside": true
+    },
+    {
+      "run_id": "0730_143928",
+      "regress_gap_pct": -0.07239548664572955,
+      "inside": false,
+      "date": "2026-07-30",
+      "stage2_inside": false
+    },
+    {
+      "run_id": "0730_155600",
+      "regress_gap_pct": -0.029054674701475748,
+      "inside": false,
+      "date": "2026-07-30",
+      "stage2_inside": false
+    }
+  ]
+}

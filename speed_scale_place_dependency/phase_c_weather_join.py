@@ -136,6 +136,9 @@ def main():
     ap.add_argument("--wet-policy", choices=("default", "strict"), default="default",
                     help="default: 雨中とウェット（最終降雨から 6 h 未満）を除外。"
                          "strict: 要注意（48 h 積算 15 mm 以上かつ 24 h 未満）も除外")
+    ap.add_argument("--write-road-state", default=None, metavar="JSON",
+                    help="走行ごとの路面判定 {run_id: {verdict, group, day, ...}} を JSON に書く。"
+                         "sf_sigma_run.py --road-state が読む (計画 §2.4 を Stage 3 の入力条件にする、2026-09-17)")
     args = ap.parse_args()
 
     weather = load_weather(args.csv)
@@ -146,6 +149,7 @@ def main():
     print(f"{'grp':4s} {'run_id':14s} {'走行中央':16s} {'気温':>6s} {'雨3h':>6s} {'雨24h':>6s} "
           f"{'雨48h':>6s} {'最終降雨から':>12s} {'路面':>8s} {'x̂_run':>10s}")
     table = []
+    road_state = {}
     for grp, rid, day, mid, x in sorted(runs, key=lambda r: (r[3], r[0])):
         t = temp_at(weather, mid)
         r3, r24, r48 = (rain_before(weather, mid, h) for h in (3, 24, 48))
@@ -155,6 +159,17 @@ def main():
         print(f"{grp:4s} {rid:14s} {mid:%Y-%m-%d %H:%M} {t:6.1f} {r3:6.1f} {r24:6.1f} "
               f"{r48:6.1f} {since_s:>12s} {verdict:>8s} {x:10.6f}")
         table.append((grp, day, t, r3, r24, r48, x, verdict))
+        road_state[rid] = dict(group=grp, day=day, mid=mid.isoformat(timespec="minutes"), temp_c=round(t, 2),
+                               rain_3h_mm=r3, rain_24h_mm=r24, rain_48h_mm=r48,
+                               hours_since_rain=(None if since is None else round(since, 1)), verdict=verdict)
+    if args.write_road_state:
+        doc = dict(tool="phase_c_weather_join.py", csv=os.path.abspath(args.csv),
+                   rule="計画 §2.4: 雨中 = 走行時刻を含む 1 時間に降水 / ウェット = 最終降雨 (≥0.5 mm/h) から 6 h 未満 / "
+                        "要注意 = 48 h 積算 ≥ 15 mm かつ 24 h 未満 / 乾 = 上記以外",
+                   verdicts=("雨中", "ウェット", "要注意", "乾"), runs=road_state)
+        with open(args.write_road_state, "w") as f:
+            json.dump(doc, f, ensure_ascii=False, indent=1)
+        print(f"\n路面判定を書いた: {args.write_road_state}  ({len(road_state)} 走行)")
 
     print("\n=== 日中（走行時刻）の実効気温 ===")
     print(f"{'日':12s} {'群':4s} {'N':>3s} {'走行時の気温 平均':>16s} {'レンジ':>14s} {'雨3h 平均':>10s}")
