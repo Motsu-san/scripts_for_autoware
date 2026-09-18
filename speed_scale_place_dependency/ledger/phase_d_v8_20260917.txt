@@ -1,0 +1,35 @@
+=== V8 欠損への頑健性（record_replay_20260908_200432）===
+  基準 Stage 1 exit=0
+  基準 Stage 2 exit=0
+  基準: p2_verdict=True  x̂_run=0.997118848
+
+  V8① 区間を途中で外れた走行
+    区間 sf_044 の**途中**で記録を止めた（189588 メッセージを削除。区間を途中で外れた走行に相当）
+    p2_verdict=False  x̂_run=None  ゲート {'found': 1, 'coverage': 1}
+  OK  V8① 区間を途中で外れた走行: **エラーではなく**正常に棄却される
+  OK  V8① 区間を途中で外れた走行: 棄却理由が被覆・連続性・欠測で説明される  {'found': 1, 'coverage': 1}
+
+  V8② IMU が欠けた bag
+    /sensing/imu/imu_data を 126072 件削除
+    p2_verdict=False  x̂_run=0.9971188476841539  ゲート {'wz_abs_max_missing': 2, 'imu_gap_max_s_missing': 2}
+  OK  V8② IMU が欠けた bag: 棄却され、理由が明示される
+  OK  V8② IMU が欠けた bag: ゲート名に imu_gap が出る  {"wz_abs_max_missing": 2, "imu_gap_max_s_missing": 2}
+
+  V8③ ndt が欠けた bag
+    /localization/pose_estimator/initial_to_result_relative_pose を 6338 件削除
+    p2_verdict=False  x̂_run=0.9971188476841539  ゲート {'ndt_present': 2}
+  OK  V8③ ndt が欠けた bag: 棄却され、理由が明示される
+  OK  V8③ ndt が欠けた bag: ゲート名に ndt が出る  {"ndt_present": 2}
+
+  V8④ debug_info を落とした bag
+    /sensing/speed_scale_estimator/debug_info を 2134 件削除
+    p2_verdict=True  x̂_run=0.9971188476841539  ゲート {}
+  OK  V8④ debug_info を落としても P2 判定が変わらない
+  OK  V8④ debug_info を落としても x̂_run が 1 ビットも変わらない  0.9971188476841539 vs 0.9971188476841539
+
+  V8⑤ environment_adaptor 無しの bag
+    /localization/environment_adaptor/debug/environment_id を 6338 件削除
+    p2_verdict=True  x̂_run=0.9971188476841539  ゲート {}
+  OK  V8⑤ environment_adaptor 無しでも env 判定が働く（LL2 側で判定）  0.9971188476841539 vs 0.9971188476841539
+
+全項目 OK
