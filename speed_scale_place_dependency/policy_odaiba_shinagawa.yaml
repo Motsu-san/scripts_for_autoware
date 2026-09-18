@@ -1,0 +1,54 @@
+# Stage 3 の判定方針（設計 §Stage 3 / Phase D 計画 §2.3）。**バージョン管理下に置く。**
+# パスは本ファイルからの相対。
+schema_version: 1
+route: odaiba_shinagawa
+
+# 方向群。1 群 = 1 つのベースライン + 判定群（測定区間が方向ごとに別なので群も別）
+groups:
+  sw:
+    baseline: baseline_sw.json
+    runs: ["runs_sw53_pb/*.run.json"]
+    sections: sf_measurement_sections_sw_a4_53_a9_53.yaml
+  ne:
+    baseline: baseline_ne.json
+    runs: ["runs_ne53_pb/*.run.json"]
+    sections: sf_measurement_sections_ne_a4_53_a9_53.yaml
+
+# 判定群に入れてよい走行の条件（Phase C 由来。計画 §2.3）
+population:
+  road_state: phase_c_road_state_20260917.json   # phase_c_weather_join.py --write-road-state
+  wet_policy: default          # 雨中・ウェットを外す。strict なら「要注意」も外す
+  min_days: 2                  # 完了条件「N に別日を含む」（実施記録 §14）
+  require_same_config: true    # group_key = (config_fingerprint, estimator)
+  require_same_map: true
+
+# 群をまたいだ合流（計画 §2.6、2026-09-17 決定）
+merge:
+  mode: difference_test        # |Δ_i − Δ_j| ≤ k·√(σ_eff,i²+σ_eff,j²) を門番にして逆分散加重
+
+decision:
+  k: 2.5                       # sfagg.stats.DEFAULT_K（Phase C 実施記録 §14）
+  min_runs: 3
+  min_days: 2
+  require_sigma_le_c_n: true   # σ̂ 点推定 > c(N) の判定群では判定しない → action=blocked
+  max_step: 0.005              # 0.5% 超の提案は出さずエスカレーション
+  target: 0.0002               # σ_eff の目標 0.02%
+  ci_level: 0.90
+  f_level: 0.95
+  sigma_run_floor: 0.00001
+  # Δ に残る偏り（x̂_base が 07-23 単日）。rationale の必須項目（計画 §2.5、申し送り 2）
+  x_hat_base_bias_note_pct: [-0.03, -0.02]
+
+write_target: global           # global のみ。per_area は同時に動かさない（二重補正ガード）
+global:
+  # 適用中の値 G_old の出どころ。**この 1 ファイルだけが正本**で、G_new = G_old × 倍率。
+  # このパスは `sample_sensor_kit_description` だが、中身は **j6_gen2_15 / aip_x2_gen2 の実機値を
+  # コピーしたもの**（ユーザー確認済、2026-09-17）。2026-09-08 20:00:05 に 1.00038 に設定され、
+  # 以後変更されていない。判定に使った 70 本の実 bag は最古が 2026-09-08 20:04:32 なので、
+  # **全走行が同じ適用値**で記録されている（Phase D 実施記録 §7.4）。
+  param_file: ~/autoware/src/launcher/autoware_launch/sensor_kit/sample_sensor_kit_launch/sample_sensor_kit_description/config/vehicle_velocity_converter.param.yaml
+  key: speed_scale_factor
+per_area:                      # 参照のみ（トンネル内実効スケールの併記に使う）
+  map_file: ~/autoware_map/odaiba_rinkai/1155-20240731082427587906/lanelet2_map.osm
+  way_id: 2017675
+  attribute: longitudinal_scale_factor

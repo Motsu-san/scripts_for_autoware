@@ -835,6 +835,117 @@ meta:
 **区間の採否は相対比較にしか使わないので実害は無い**という判断。
 後から「なぜ 2 つの観測量があるのか」を再発見しないよう、ここに明文で残す。
 
+## Stage 3 — 判定・提案・適用（`sf_decide.py` + 台帳）と運用手順（Phase D、#9〜#12）
+
+> 設計: [オフライン集計設計 §Stage 3](../docs/localization/sigma_run/speed_scale_estimator_offline_aggregation.md) /
+> [Phase D 実行計画](../docs/localization/phase_D/phase_d_execution_plan.md) /
+> [実施記録](../docs/localization/phase_D/phase_d_execution_record.md)
+
+### 0. 1 回の判定でやること（通し）
+
+```bash
+cd ~/scripts_for_autoware/speed_scale_place_dependency
+M=~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
+S=sf_measurement_sections_sw_a4_53_a9_53.yaml      # 群ごとに別
+
+# (1) ルート判定（リプレイ前。周回を通る bag だけ残す）
+python3 check_route_coverage.py --bag <bag> --sections $S
+
+# (2) Stage 1（bag → passes.csv）。**--map と --vehicle-param は必須**
+python3 sf_extract_run.py --bag <bag> --sections $S --map $M \
+    --vehicle-param <車載の vehicle_velocity_converter.param.yaml> \
+    -o runs_sw53_pb --run-id <MMDD_hhmmss>
+
+# (3) Stage 2（passes.csv → run.json）
+python3 sf_aggregate_run.py --passes runs_sw53_pb/<id>.passes.csv --sections $S -o runs_sw53_pb
+
+# (4) 路面判定（取得日ぶんをまとめて）
+python3 phase_c_weather_join.py --write-road-state phase_c_road_state_<date>.json
+
+# (5) 判定（dry-run。台帳に残す）
+python3 sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger ledger/sf_ledger.csv \
+    --report reports/ --json ledger/decide_<date>.json
+
+# (6) action=proposed のときだけ: 提案を出す → **人がレビュー** → 適用
+python3 sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger ledger/sf_ledger.csv \
+    --emit-proposal -o proposals/
+patch --dry-run -p1 -d <param_file の親> -i proposals/<date>.patch     # 確認
+python3 sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger ledger/sf_ledger.csv \
+    --emit-proposal --apply --applied-by <名前>
+```
+
+終了コード: **0** `none`（書き換え不要）/ **1** `proposed` / **2** 入力不正 / **3** `escalated` / **4** `blocked`。
+
+### 1. 毎回守ること（守らないと母集団が壊れる）
+
+| # | 守ること | 破ったときに起きること |
+|---|---|---|
+| 1 | **同じ向き・同じ経路**を走る | 往復混在は P2 の前提を壊す（設計 未決事項 4） |
+| 2 | **降雨中・直後は解析から除外**（`--road-state`） | 雨中込みでは点推定でも完了条件を通らない（Phase C §14.1） |
+| 3 | 構成（地図・区間 yaml・δ・ワークスペース）を**凍結** | `config_fingerprint` が割れ、ベースラインが使えなくなる |
+| 4 | **N は複数日で積む**（現行区間で 20 本前後・3〜4 取得日） | 1 日 8 本では c(8)=0.0386% で σ̂ 0.044% が通らず `blocked` |
+| 5 | Stage 1 に **`--vehicle-param` を必ず渡す** | `applied_global_sf` が空になり、`G_old` を台帳から復元できない。既存 70 本は空のままで、適用値が同じことは mtime と bag 時刻の突き合わせでしか示せていない（Phase D 実施記録 §7.4）|
+| 6 | `--apply` は**提案をレビューしてから** | `--emit-proposal` なしの `--apply` はツールが拒否する |
+
+### 2. `policy.yaml`（`policy_odaiba_shinagawa.yaml`）
+
+| 節 | 内容 |
+|---|---|
+| `groups` | 群ごとの `baseline` / `runs` / `sections`。測定区間が方向ごとに別なので群も別 |
+| `population` | 入力条件 — `road_state`（雨中・ウェットを外す）・`wet_policy`・`min_days`・構成の同一性 |
+| `merge` | 群をまたいだ合流。`difference_test`（計画 §2.6） |
+| `decision` | `k`（既定 2.5）・`min_runs`・`require_sigma_le_c_n`・`max_step`・目標 0.02%・偏りの注記 |
+| `write_target` | **`global` 固定**（per_area は同時に動かさない＝二重補正ガード） |
+| `global` / `per_area` | 書き換え先（**車載の実効パス**。ここの現在値が $G_{old}$ になる）と、実効スケール併記用の per-area 参照 |
+
+### 3. `action` の読み方
+
+| action | 意味 | 次にやること |
+|---|---|---|
+| `none` | 差は検出限界以下（\|Δ\| ≤ k·σ_eff） | 何もしない。台帳に残る |
+| `proposed` | 有意 | 提案を出してレビュー → `--apply` |
+| **`blocked`** | **この判定群では判定できない**（N 不足 / 単日 / σ̂ > c(N)） | **「差が無い」ではない。**走行を足す。必要 N がレポートに出る |
+| `escalated` | \|Δ\| > `max_step`、または**群間の Δ が説明できない** | 人が見る。群間不一致は場所・当日条件側の疑い |
+
+### 4. 台帳 `ledger/sf_ledger.csv`
+
+**append-only。** `record_type` が `run`（走行 1 本）か `decision`（判定 1 回）。
+同じ走行は 2 回書かない（鍵 = `run_id` + `passes_csv_sha256`）。
+`--apply` は**行を書き換えず** `action=applied` の行を追記し、`parent_ts` で提案行を指す。
+その行の `x_bar` が次の $\hat{x}_{base}$ になる。
+
+### 5. 検証（V6 / V8 / V10）
+
+```bash
+# V6: ティック集計とのクロスチェック（bag は要らない）
+python3 sf_verify_v6_v8.py v6 --runs runs_sw53_pa
+
+# V8: 欠損への頑健性（bag を写して topic を落とす。1 本 2 秒 + コピー時間）
+python3 sf_verify_v6_v8.py v8 --bag <bag dir> --sections $S --run-id <id> --map $M
+
+# V10 ほか単体テスト
+python3 test_sfagg_decide.py && python3 test_sfagg_ledger.py \
+  && python3 test_sfagg_proposal.py && python3 test_sfagg_report.py
+```
+
+**V6 の読み方**: ティック集計と区間弧長比の差は **一致を要求しない**。ティックごとの比の
+ばらつきが sd 1.8%/tick あり、20〜35 本では SE 0.43% になる —— 区間弧長比の加重 SE 0.0072% より
+**60 倍粗い**。差の内訳は 射影（弧長 vs 弦長）−0.042% / 窓ズレ（半ティック）0.017% /
+量子化 0.001% で、いずれも 1 桁以上小さい。合格基準は「残差がティック雑音の 3σ 以内」。
+
+### 6. 2 群（SW / NE）の合流
+
+`|Δ_SW − Δ_NE| ≤ k·√(σ_eff,SW² + σ_eff,NE²)` を満たすときだけ合流し、外れたら `escalated`。
+車両側の SF ドリフトは両方向に同符号・同程度で出るはずなので、**片群だけの Δ は場所・当日条件側の量**
+（Phase C が SW だけに見た −0.094% のステップ）。黙って半分に薄めて提案しない。
+**符号一致は要件にしない**（片群が Δ≃0 だと永久に提案が出ない）。
+
+2026-09-17 の初回判定（dry-run）: SW Δ −0.0459%（デッドバンド 0.0477% の 0.96 倍）/ NE −0.0002% /
+**合流 Δ −0.0225%、デッドバンド 0.0334% → `action=none`**。
+Δ には $\hat{x}_{base}$ が 07-23 単日であることの偏り −0.02〜−0.03% が乗っている（rationale に必ず出る）。
+
+---
+
 ## Phase B — ベースラインとプール σ̂（`sf_sigma_run.py`、2026-09-14）
 
 > **2026-09-17 改訂（Phase C 実施記録 §14）— 完了条件は「σ̂_run の点推定 ≤ c(N)、かつ N に別日を含む」。**

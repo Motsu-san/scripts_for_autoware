@@ -6,5 +6,6 @@ ROS (rosbag2_py / rclpy / rosidl_runtime_py) を import するのは `sfagg.bagi
 Stage 2 / Stage 3 は numpy + pandas + PyYAML だけで動く。
 """
 
-__all__ = ["aggregate", "bagio", "config", "debug_info", "environment",
-           "observable", "pathqc", "sections", "stats", "traffic"]
+__all__ = ["aggregate", "bagio", "config", "debug_info", "decide", "environment",
+           "ledger", "observable", "pathqc", "proposal", "report", "sections",
+           "stats", "traffic"]
