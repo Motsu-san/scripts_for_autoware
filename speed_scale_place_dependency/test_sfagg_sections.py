@@ -297,6 +297,36 @@ def test_sectionset(tmp: Path) -> None:
     check("total_m (polyline 実弧長) が宣言長と一致",
           abs(ss[0].total_m - 200.0) < 1e-9, f"{ss[0].total_m:.9f}")
 
+    # Phase C-ex §9-2: 区間エントリの lateral_correction は幾何ではない
+    check("lateral_correction が無い区間は None / spec は空",
+          all(sec.lateral_correction is None for sec in ss) and ss.lateral_correction_spec() == {})
+    import yaml
+    doc_lc = yaml.safe_load(p1.read_text())
+    doc_lc["sections"][0]["lateral_correction"] = {"slope_per_m": 0.001155, "lat_ref_m": 0.0, "source": "test"}
+    p_lc = tmp / "a_lc.yaml"
+    p_lc.write_text(yaml.safe_dump(doc_lc, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    ss_lc = sfsec.load_sections(p_lc)
+    lc = ss_lc["sf_001"].lateral_correction
+    check("lateral_correction を読める", lc is not None and abs(lc.slope_per_m - 0.001155) < 1e-15
+          and lc.lat_ref_m == 0.0 and lc.source == "test", repr(lc))
+    check("x̂ − slope·(lat − ref) を返す",
+          lc is not None and abs(lc.apply(0.995, 0.3) - (0.995 - 0.001155 * 0.3)) < 1e-15)
+    check("補正を足しても geometry_sha256 は動かない (fingerprint を割らない)",
+          ss_lc.geometry_sha256 == ss.geometry_sha256)
+    check("ファイル sha は動く", ss_lc.file_sha256 != ss.file_sha256)
+    check("spec は補正のある区間だけ", list(ss_lc.lateral_correction_spec()) == ["sf_001"]
+          and ss_lc.lateral_correction_spec()["sf_001"]["slope_per_m"] == 0.001155)
+    check("describe() に lateral_correction が載る (meta.json 用)",
+          ss_lc.describe()["lateral_correction"] == ss_lc.lateral_correction_spec())
+    for bad in ({"lat_ref_m": 0.0}, {"slope_per_m": "nan"}, {"slope_per_m": float("inf")}, "0.001"):
+        try:
+            sfsec.LateralCorrection.from_entry(bad)
+            check(f"不正な lateral_correction {bad!r} は拒否", False, "例外が飛ばなかった")
+        except sfsec.SectionError:
+            check(f"不正な lateral_correction {bad!r} は拒否", True)
+        except Exception as e:  # noqa: BLE001
+            check(f"不正な lateral_correction {bad!r} は拒否", False, f"{type(e).__name__}: {e}")
+
     # 並べ替えても geometry_sha256 は動かない / ファイル sha は動く
     p2 = write_yaml(tmp / "b.yaml", [secs[2], secs[0], secs[1]])
     ss2 = sfsec.load_sections(p2)

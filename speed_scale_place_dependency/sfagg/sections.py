@@ -300,6 +300,60 @@ def wrap_to_pi(a: np.ndarray | float) -> np.ndarray | float:
 
 
 # ---------------------------------------------------------------------------
+# 区間ごとの横位置補正 (Phase C-ex §5 / §9-2、2026-09-16)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class LateralCorrection:
+    """区間 x̂ の横位置依存を run 単位で引き戻す一次式。
+
+        x̂_latcorr = x̂ − slope_per_m · (lat_off_med_m − lat_ref_m)
+
+    NE `sf_101` で乾いた走行 30 本に日固定効果つき OLS を当てると +0.116 %/m (3.6σ) の
+    正の勾配が 5 日すべてで出る (C-ex §5 / §10.4)。区間固有 (SW の 2 区間には無い) なので
+    **区間エントリ** に置く。値は当てはめで決めた **凍結値** で、走行ごとに再推定しない。
+
+    `x_hat_run` は動かさない —— 別列 `x_hat_run_latcorr` として併記する (C-ex §9-2
+    「列を追加し σ_run と日間差を再計算する」)。したがって `config_fingerprint` の材料には
+    入れず、Stage 3 が latcorr 列を使うときに `SectionSet.lateral_correction_spec()` の
+    一致を **別途** 要求する (`sf_sigma_run.py --lat-corrected`)。
+
+    `lat_ref_m` の既定 0 は区間ポリライン (lanelet 中心線) 上。Δ = x̄_cur − x̂_base も
+    σ_run も基準の取り方に依らない (定数シフト) ので、ベースライン群の構成に依存しない
+    0 を採る。絶対値は slope · lat̄ だけ動く (07-23 群で −0.009%)。
+    """
+
+    slope_per_m: float                  # [1/m]。+0.116 %/m なら 0.00116
+    lat_ref_m: float = 0.0              # [m]。左が正 (`project_to_polyline` の符号)
+    source: str = ""                    # どの走行群から当てはめたか (記録のみ)
+
+    def __post_init__(self) -> None:
+        if not (math.isfinite(self.slope_per_m) and math.isfinite(self.lat_ref_m)):
+            raise ValueError(f"lateral_correction の値が有限でない: {self!r}")
+
+    def apply(self, x_hat: float, lat_off_med_m: float) -> float:
+        return float(x_hat) - self.slope_per_m * (float(lat_off_med_m) - self.lat_ref_m)
+
+    def as_meta(self) -> dict:
+        out = {"slope_per_m": self.slope_per_m, "lat_ref_m": self.lat_ref_m}
+        if self.source:
+            out["source"] = self.source
+        return out
+
+    @classmethod
+    def from_entry(cls, v) -> Optional["LateralCorrection"]:
+        if v is None:
+            return None
+        if not isinstance(v, Mapping) or "slope_per_m" not in v:
+            raise SectionError(f"lateral_correction は {{slope_per_m, lat_ref_m?, source?}} の辞書: {v!r}")
+        try:
+            return cls(slope_per_m=float(v["slope_per_m"]),
+                       lat_ref_m=float(v.get("lat_ref_m", 0.0)),
+                       source=str(v.get("source") or ""))
+        except (TypeError, ValueError) as e:
+            raise SectionError(f"lateral_correction が不正: {v!r} ({e})") from e
+
+
+# ---------------------------------------------------------------------------
 # 区間
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
@@ -315,6 +369,9 @@ class Section:
     stage_a: dict = field(default_factory=dict)
     stage_b: dict = field(default_factory=dict)
     paired_with: Optional[str] = None
+    # 横位置補正 (Phase C-ex §9-2)。無い区間は None = 補正しない。**幾何ではない**ので
+    # `geometry_key()` には入れない (fingerprint を割らない。Stage 3 が spec の一致を別途見る)。
+    lateral_correction: Optional[LateralCorrection] = None
     entry: dict = field(default_factory=dict)   # 元の yaml エントリ (書き戻し用)
 
     # -- 旧実装との名前互換 (score_sf_... は .length / .heading を使っていた) --
@@ -377,6 +434,7 @@ def parse_section(entry: Mapping) -> Section:
         stage_a=dict(entry.get("stage_a") or {}),
         stage_b=dict(entry.get("stage_b") or entry.get("stage_b_arc") or {}),
         paired_with=_as_optional_str(entry.get("paired_with")),
+        lateral_correction=LateralCorrection.from_entry(entry.get("lateral_correction")),
         entry=dict(entry),
     )
 
@@ -437,6 +495,19 @@ class SectionSet:
             raise SectionError("区間の総長が 0")
         return {s.section_id: s.length_m / total for s in self.sections}
 
+    def lateral_corrections(self) -> dict[str, Optional[LateralCorrection]]:
+        """区間 id → 横位置補正 (無い区間は None)。"""
+        return {s.section_id: s.lateral_correction for s in self.sections}
+
+    def lateral_correction_spec(self) -> dict:
+        """補正の定義を run.json / baseline.json に残す形 (**補正のある区間だけ**)。
+
+        空の辞書 = この区間集合に横位置補正は無い。Stage 3 は latcorr 列を足し合わせる前に
+        この辞書が走行間・ベースラインと一致していることを要求する。
+        """
+        return {s.section_id: s.lateral_correction.as_meta()
+                for s in self.sections if s.lateral_correction is not None}
+
     # -- 同一性 --------------------------------------------------------
     @property
     def weights_sha256(self) -> str:
@@ -477,6 +548,7 @@ class SectionSet:
             "stage": self.meta.get("stage"),
             "sections_schema_version": self.meta.get("sections_schema_version"),
             "aggregation": self.aggregation.as_meta(),
+            "lateral_correction": self.lateral_correction_spec(),
             "environment": self.environment_meta,
         }
 

@@ -868,6 +868,21 @@ Stage 2 が帯外なら `warnings` に名指しで出す（`run.json` の `regre
 帯を yaml に足すと `sections_yaml_sha256` が動くので、**旧 passes.csv を新 yaml で再集計すると
 「sections_yaml_sha256 が Stage 1 と違う」の warn が出る**（fatal ではない。geometry は同じ）。
 
+**横位置補正の併記列（Phase C-ex §12、2026-09-16）**: NE `sf_101` の x̂ は横位置 `lat_off_med_m` に +0.116 %/m の
+一次依存がある（乾いた走行 5 日すべてで正、C-ex §5）。区間エントリ `sections[sf_101].lateral_correction:
+{slope_per_m, lat_ref_m, source}` に凍結値を置くと、Stage 2 が **`x_hat_run` を動かさずに** 併記列
+`x_hat_run_latcorr`（= Σ w_s·(x̂_s − slope·(lat_s − ref)））と `lateral_correction{applied, spec, by_section}` を
+run.json に出す。fingerprint には入れない（幾何ではない）ので旧 passes.csv の再抽出は不要、Stage 2 だけ回し直す。
+
+```bash
+# 併記列で σ_run / 日間差を評価する。ベースラインも同じ列で読むので baseline.json は 09-16 以降の形
+# (x_hat_runs_latcorr を持つ) が要る。補正定義が走行間・ベースラインで違えば exit 2。SW (補正なし) も exit 2
+python3 sf_sigma_run.py --baseline baseline_ne.json --runs 'runs_ne53_pb/*.run.json' \
+    --sections sf_measurement_sections_ne_a4_53_a9_53.yaml --lat-corrected --json phase_c_sigma_run_ne_<日付>_latcorr.json
+```
+
+Phase D の判定は `x_hat_run` で行う。補正列は日効果の解釈（Phase C）の材料。勾配は走行を足しても再推定しない。
+
 ### 取得日ごとの処理（Step 2。1 日目 = 2026-07-27 を 2026-09-14 に処理）
 
 実施記録: `docs/localization/phase_B/phase_b_execution_record.md`。

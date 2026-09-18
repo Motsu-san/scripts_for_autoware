@@ -143,6 +143,16 @@ def print_verdict(p2: sfagg2.P2Result, rv: sfagg2.RunValue) -> None:
           f"実効独立本数 {rv.n_eff_sections:.1f} / {len(rv.sections_used)}")
     print("      ↑ 場所効果 b_s を含むので x̂_run の精度としては過大 "
           "(b_s は走行差で消える)。σ_run の一次推定は Stage 3")
+    lc = rv.lateral_correction or {}
+    if lc.get("applied"):
+        # Phase C-ex §9-2。併記列。x̂_run そのものは上の値のまま。
+        secs = ", ".join(f"{k} lat {v['lat_off_med_m']:+.3f} m × {v['slope_per_m'] * 100:+.3f} %/m"
+                         for k, v in lc.get("by_section", {}).items() if v.get("slope_per_m") is not None)
+        if rv.x_hat_run_latcorr is not None:
+            print(f"    横位置補正つき (併記) x̂_latcorr = {rv.x_hat_run_latcorr:.9f}   "
+                  f"({lc.get('shift_pct') or 0.0:+.4f}% vs x̂_run)   [{secs}]")
+        else:
+            print(f"    横位置補正つき (併記): 算出しない (lat_off_med_m が欠けている)   [{secs}]")
 
 
 def print_delta_qc(qc: dict) -> None:

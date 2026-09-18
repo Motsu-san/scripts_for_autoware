@@ -10,6 +10,7 @@ passes.csv / trace.csv.gz / ticks.csv.gz。bag は読まない。
   C  δ 補正の 2 流儀の差 — 端点式 x/(1+δ·Δv/D) と、車輪系列を δ だけ時間シフトして回帰
   D  0721_151355 の超過分の分解
   E  区間値と全走行比 (accepted tick の v_pose/v_wheel) の対応
+  F  run.json の併記列 x_hat_run_latcorr (sections.yaml の凍結勾配) での日間差と 151355 の分解 (§12)
 図:  ../docs/localization/figures/phase_c_ex_fig{1,2}.png
 
 使い方:  python3 phase_c_ex_ne0721.py [--no-fig] [--runs-suffix SFX]
@@ -216,6 +217,36 @@ def main():
     m = np.array([r["run"] != OUTLIER for r in rows])
     print(" run 単位の相関 r(x̂, 全走行比平均): 全 %d 本 %+.2f / 151355 除く %+.2f。151355 の全走行比: 中央値 %.5f, 平均 %.5f (n=%d, SE %.4f)" % (
         len(x), np.corrcoef(x, w)[0, 1], np.corrcoef(x[m], w[m])[0, 1], W[OUTLIER][1], W[OUTLIER][2], W[OUTLIER][0], W[OUTLIER][3]))
+
+    print("\n=== F. run.json の併記列 x_hat_run_latcorr (sections.yaml の凍結勾配、§12) — 乾き・151355 除く、07-23 比")
+    lc = {}
+    for f in (sorted(glob.glob(f"runs_ne53_pa{RUNS_SUFFIX}/*.run.json")) + sorted(glob.glob(f"runs_ne53_pb{RUNS_SUFFIX}/*.run.json"))):
+        j = json.load(open(f))
+        lc[run_id_of(f)] = (j.get("x_hat_run_latcorr"), (j.get("lateral_correction") or {}).get("spec"))
+    if not lc or any(v[0] is None for v in lc.values()):
+        print(" run.json に x_hat_run_latcorr が無い (2026-09-16 より前の Stage 2)。sf_aggregate_run.py で再集計すること")
+    else:
+        spec = next(iter(lc.values()))[1] or {}
+        print(" 補正定義:", ", ".join("%s slope %+.4f %%/m ref %+.2f m" % (k, v["slope_per_m"] * 100, v["lat_ref_m"]) for k, v in spec.items()))
+        x23l = np.mean([lc[r["run"]][0] for r in g23])
+        sd_within_l = np.sqrt(np.mean([np.var([lc[r["run"]][0] for r in dry_ex if r["day"] == d], ddof=1) for d in days]))
+        print("  日内 sd (5 日プール): raw %.4f%% → latcorr %.4f%%" % (sd_within / x23 * 100, sd_within_l / x23l * 100))
+        print("  日    N  lat 平均   raw 07-23 比   latcorr 07-23 比   日内 sd raw → latcorr")
+        sp_raw, sp_lc = [], []
+        for d in days:
+            g = [r for r in dry_ex if r["day"] == d]
+            xm = np.mean([r["x"] for r in g]); lm = np.mean([lc[r["run"]][0] for r in g])
+            sp_raw.append(pct(xm, x23)); sp_lc.append(pct(lm, x23l))
+            print("  %s  %d  %+.3f m   %+.4f%%       %+.4f%%          %.4f%% → %.4f%%" % (
+                d, len(g), np.mean([r["lat"] for r in g]), sp_raw[-1], sp_lc[-1],
+                np.std([r["x"] for r in g], ddof=1) / xm * 100, np.std([lc[r["run"]][0] for r in g], ddof=1) / lm * 100))
+        print("  5 日の幅: raw %.4f%% → latcorr %.4f%%" % (max(sp_raw) - min(sp_raw), max(sp_lc) - min(sp_lc)))
+        m7l = np.mean([lc[r["run"]][0] for r in g7]); sd7l = np.std([lc[r["run"]][0] for r in g7], ddof=1)
+        print("  151355: raw %.6f (7 本平均比 %+.4f%%, %.1fσ) → latcorr %.6f (7 本平均比 %+.4f%%, %.1fσ; 7 本の sd %.4f%%)" % (
+            o["x"], pct(o["x"], m7), pct(o["x"], m7) / (sd7 / m7 * 100), lc[OUTLIER][0], pct(lc[OUTLIER][0], m7l),
+            pct(lc[OUTLIER][0], m7l) / (sd7l / m7l * 100), sd7l / m7l * 100))
+        allx = [r["x"] for r in dry_ex]; alll = [lc[r["run"]][0] for r in dry_ex]
+        print("  乾き %d 本の全体 sd: raw %.4f%% → latcorr %.4f%%" % (len(dry_ex), np.std(allx, ddof=1) / np.mean(allx) * 100, np.std(alll, ddof=1) / np.mean(alll) * 100))
 
     if "--no-fig" in sys.argv:
         return

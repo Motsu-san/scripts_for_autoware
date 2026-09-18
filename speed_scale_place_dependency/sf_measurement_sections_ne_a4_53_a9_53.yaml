@@ -283,6 +283,18 @@ sections:
   - sf_084
   - sf_100
   - sf_101
+  # Phase C-ex §9-2 (2026-09-16): 横位置補正 (併記列 x_hat_run_latcorr。x_hat_run は動かさない)。
+  #   x̂_latcorr = x̂ − slope_per_m · (lat_off_med_m − lat_ref_m)
+  # 勾配は乾いた走行 30 本 (07-21/23/27/28/30、0728 の雨中 3 本と 0721_151355 を除く) の
+  # 日固定効果つき OLS (+0.1155 %/m, SE 0.032, 3.6σ)。プール OLS は +0.130 %/m で、差は
+  # 典型的な |lat| 0.3 m で 0.004% (日内 σ_run の 1/10 未満)。日間差を評価する列なので
+  # 日をまたぐ情報を借りない日内勾配を採る。lat_ref_m = 0 は lanelet 中心線。
+  # **凍結値。走行を足しても再推定しない** (再推定するなら値と source を書き換え、
+  # baseline を作り直すこと。fingerprint は割れないので Stage 3 が spec の一致を要求する)。
+  lateral_correction:
+    slope_per_m: 0.001155
+    lat_ref_m: 0.0
+    source: runs_ne53_{pa,pb} dry 30 runs excl 0721_151355, day-FE OLS of x_hat_regress_arc on lat_off_med_m (C-ex §10.4 / §12)
   polyline:
   - - 89481.796
     - 42519.036

@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "kind": "sf_baseline",
+  "label": "sw",
+  "created_at": "2026-09-16T16:33:45+09:00",
+  "note": "Phase C-ex §11 (2026-09-16): δ 補正を回帰勾配ベース (delta_model: regress_slope) に改めて 07-23 の 7 本を再抽出し、ベースラインを再生成。旧 (端点式) は baseline_sw.json.bak-delta-endpoint",
+  "n_base": 7,
+  "x_hat_base": 0.9976614463851209,
+  "s_base": 0.00029050490057848106,
+  "s_base_ci": [
+    0.00020053438419314213,
+    0.0005564413079142825
+  ],
+  "ci_level": 0.9,
+  "x_hat_runs": {
+    "113252": 0.9971188476841539,
+    "120221": 0.9978802055683847,
+    "123714": 0.9976946896323078,
+    "140755": 0.9976031545707693,
+    "143704": 0.9980462247401539,
+    "150721": 0.9975697172217692,
+    "162105": 0.9977172852783077
+  },
+  "run_ids": [
+    "113252",
+    "120221",
+    "123714",
+    "140755",
+    "143704",
+    "150721",
+    "162105"
+  ],
+  "dates": [
+    "2026-07-23"
+  ],
+  "run_dates": {
+    "113252": "2026-07-23",
+    "120221": "2026-07-23",
+    "123714": "2026-07-23",
+    "140755": "2026-07-23",
+    "143704": "2026-07-23",
+    "150721": "2026-07-23",
+    "162105": "2026-07-23"
+  },
+  "estimator": "regress_arc",
+  "config_fingerprint": "46fbe13fee63aca20e3dcbec2735d7df83573a519fc534b988047bc50bdc8e38",
+  "group_key": "46fbe13fee63aca20e3dcbec2735d7df83573a519fc534b988047bc50bdc8e38@regress_arc",
+  "sections_used": [
+    "sf_044",
+    "sf_102"
+  ],
+  "weights": {
+    "sf_044": 0.6153846153846154,
+    "sf_102": 0.38461538461538464
+  },
+  "delta_ms": 45.9,
+  "map_sha256": "6a623de7ef435fbc36ef6ff7045a462ac1d17226f6e91f2b1a4aa930654da79b",
+  "sections_geometry_sha256": "99df1c89ffca4aa858c10d577e6449a45e4f31b4f620edb31bbac0c6c1e29c33",
+  "regress_gap_pct": {
+    "mean": -0.04547313798932565,
+    "min": -0.06893866522173848,
+    "max": -0.03286104662567217,
+    "n": 7
+  },
+  "sources": [
+    {
+      "run_json": "113252.run.json",
+      "sha256": "d2ab83e593d20e551c4358d50112835c69b210417cc44a9fa20e2a374e222364",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "120221.run.json",
+      "sha256": "2ec437f85b810d56e3362aad503cf08c45f0f2985b2a9933fd0693e0e9b21189",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "123714.run.json",
+      "sha256": "5921a6f30505062a9a85d02f1978715ce384860266bc575ccc9d64b35f081902",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "140755.run.json",
+      "sha256": "e3e21ecbaf373ef567bc101050b989ca5fa9c6c2671c43fad9e0a040a33c7b6e",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "143704.run.json",
+      "sha256": "38c3fee00f97e45d021ebe030d1517a450a21c9ef84252dc91717f9fe25cfff4",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "150721.run.json",
+      "sha256": "b73596f3b62068c4f034c03147e8b66dc47613fa7fbd2c4ca424a5af6fb69ce3",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "162105.run.json",
+      "sha256": "0927309f9c60fa06a56d503f39b3193f735eb3b73b9d5235534accf5f25ac3b6",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    }
+  ]
+}

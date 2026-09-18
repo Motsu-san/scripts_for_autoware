@@ -2,8 +2,8 @@
   "schema_version": 1,
   "kind": "sf_baseline",
   "label": "ne",
-  "created_at": "2026-09-16T16:33:45+09:00",
-  "note": "Phase C-ex §11 (2026-09-16): δ 補正を回帰勾配ベース (delta_model: regress_slope) に改めて 07-23 の 7 本を再抽出し、ベースラインを再生成。旧 (端点式) は baseline_ne.json.bak-delta-endpoint",
+  "created_at": "2026-09-16T18:59:58+09:00",
+  "note": "Phase C-ex §12 (2026-09-16): 横位置補正の併記列 (x_hat_runs_latcorr, sf_101 slope +0.1155 %/m, lat_ref 0) を足して再生成。x_hat_base / fingerprint は §11 の値のまま。旧は baseline_ne.json.bak-pre-latcorr",
   "n_base": 7,
   "x_hat_base": 0.9948749050262858,
   "s_base": 0.00024091233072714223,
@@ -20,6 +20,23 @@
     "144447": 0.994956620102,
     "152009": 0.994853714683,
     "163000": 0.99486148427
+  },
+  "x_hat_runs_latcorr": {
+    "114350": 0.9943124950203537,
+    "121127": 0.9947183203781935,
+    "124436": 0.9947759951936505,
+    "141716": 0.9951203961925973,
+    "144447": 0.9947600098903026,
+    "152009": 0.9949676678877507,
+    "163000": 0.9949365565604404
+  },
+  "x_hat_base_latcorr": 0.9947987773033269,
+  "lateral_correction": {
+    "sf_101": {
+      "slope_per_m": 0.001155,
+      "lat_ref_m": 0.0,
+      "source": "runs_ne53_{pa,pb} dry 30 runs excl 0721_151355, day-FE OLS of x_hat_regress_arc on lat_off_med_m (C-ex §10.4 / §12)"
+    }
   },
   "run_ids": [
     "114350",
@@ -63,37 +80,37 @@
   "sources": [
     {
       "run_json": "114350.run.json",
-      "sha256": "61570b9ffeb38495232af83bde45479661a62cdadadb4680e92d05e848875905",
+      "sha256": "1e3ca793b0aebd3f25094c3da72c2b0577b7744d96c160d7a4cf8dea81461d9d",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "121127.run.json",
-      "sha256": "c53d52535de8c43cb3c1f18ddcd714b021a6cb897fcdf94f14bc4ca4eab7fc73",
+      "sha256": "55118efb7fa61ba6b91971ee3d1dc9da4974f2d0e91b1a121bdcf81454712268",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "124436.run.json",
-      "sha256": "a6902010c6ffa99940998205bc5276089c4742f77bdc0712fe944d55b7371ef5",
+      "sha256": "d3ed407c46d6f5a20a1e6c1a371d632a38600f9a1607bd61b5637887e847f784",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "141716.run.json",
-      "sha256": "4c7bce4c9f3a97eebd5f3da3e2fbd250dca86e33a3e6405e25a225118ed99a44",
+      "sha256": "a69175c92e524fd5760db032e47700e8cc79ef5be1c06fb85cf84904ba278715",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "144447.run.json",
-      "sha256": "63c18c218e33d4980a2d1d6a78714efdfc4dedafad68eec0444532ed4d3259c9",
+      "sha256": "b4c7fb35c087f71b8c80b40cc7cd8635ad5373718874892518d9b054c0363bfe",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "152009.run.json",
-      "sha256": "969aaca310a2fe70c546fa643491ea3a60ebd8767236fb315861e9fafb42b6a3",
+      "sha256": "04d891826fc8418ab06a072b469fa9ec80b311c354ceb28bcbcdfaad7fbc1cb3",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "163000.run.json",
-      "sha256": "3089b3e9e66d695d9de2c19257b728cfd9a7d87cd02f16f888dd9986c184211f",
+      "sha256": "b5d98716eb6a4b8561b5f5b8316b1ef0e1a8ec9ca30bf7319607a32e5aebf6d1",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     }
   ]

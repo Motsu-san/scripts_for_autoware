@@ -617,6 +617,11 @@ class RunValue:
     sections_missing: tuple[str, ...] = ()
     weights: dict = field(default_factory=dict)
     x_hat_by_section: dict = field(default_factory=dict)
+    # Phase C-ex §9-2: 横位置補正つきの併記列。`x_hat_run` は動かさない。
+    # 補正のある区間が 1 つも無ければ `x_hat_run_latcorr == x_hat_run` で applied=False。
+    x_hat_run_latcorr: Optional[float] = None
+    x_hat_by_section_latcorr: dict = field(default_factory=dict)
+    lateral_correction: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
@@ -636,6 +641,7 @@ class RunValue:
             "n_eff_sections": _jsonable(self.n_eff_sections),
             "sections_used": list(self.sections_used),
             "sections_missing": list(self.sections_missing),
+            "x_hat_run_latcorr": _jsonable(self.x_hat_run_latcorr),
         }
 
 
@@ -691,6 +697,36 @@ def run_value(tbl: PassTable, ss: sfsec.SectionSet,
     se = (sfobs.weighted_se([sel[i] for i in ids], [w[i] for i in ids])
           if full else None)
 
+    # 横位置補正 (Phase C-ex §9-2)。区間エントリの `lateral_correction` がある区間だけ
+    # x̂_s − b_s·(lat_s − ref_s) に置き換え、同じ長さ重みで足す。**x_hat_run は動かさない。**
+    # 補正のある区間の lat_off_med_m が欠けていれば latcorr 列は None (部分集合を作らない)。
+    lc = ss.lateral_corrections()
+    lat = col("lat_off_med_m")
+    sel_lc, by_lc = {}, {}
+    for i in ids:
+        c = lc.get(i)
+        if c is None:
+            sel_lc[i] = sel[i]
+            by_lc[i] = {"slope_per_m": None, "lat_ref_m": None,
+                        "lat_off_med_m": _jsonable(lat[i]), "shift": 0.0}
+            continue
+        v = c.apply(sel[i], lat[i]) if np.isfinite(lat[i]) and np.isfinite(sel[i]) else float("nan")
+        sel_lc[i] = v
+        by_lc[i] = {"slope_per_m": c.slope_per_m, "lat_ref_m": c.lat_ref_m,
+                    "lat_off_med_m": _jsonable(lat[i]),
+                    "shift": _jsonable(v - sel[i]) if np.isfinite(v) else None}
+    x_lc = agg(sel_lc)
+    lat_block = {
+        "applied": any(lc.get(i) is not None for i in ids),
+        "spec": ss.lateral_correction_spec(),
+        "by_section": by_lc,
+        "shift_pct": (_jsonable(100.0 * (x_lc - prim) / prim)
+                      if x_lc is not None and prim not in (None, 0.0) else None),
+        "note": ("x̂_latcorr = x̂ − slope·(lat_off_med_m − lat_ref_m)。併記列で x_hat_run は動かさない。"
+                 "Stage 3 で使うときは spec の一致を走行間・ベースラインで要求する "
+                 "(sf_sigma_run.py --lat-corrected)"),
+    }
+
     return RunValue(
         run_id=tbl.run_id, estimator=estimator, full_coverage=full,
         x_hat_run=prim, x_hat_run_arc=x_arc, x_hat_run_chord=x_chord,
@@ -711,7 +747,10 @@ def run_value(tbl: PassTable, ss: sfsec.SectionSet,
         n_eff_sections=sfobs.n_eff_weights([w[i] for i in ids]),
         sections_used=used, sections_missing=missing,
         weights={i: w[i] for i in ids},
-        x_hat_by_section={i: sel[i] for i in ids})
+        x_hat_by_section={i: sel[i] for i in ids},
+        x_hat_run_latcorr=x_lc,
+        x_hat_by_section_latcorr={i: sel_lc[i] for i in ids},
+        lateral_correction=lat_block)
 
 
 # ---------------------------------------------------------------------------
@@ -1009,11 +1048,20 @@ def stage1_consistency(tbl: PassTable, ss: sfsec.SectionSet,
                      "手で編集された可能性がある")
 
     # ② 同じ sections.yaml / 地図か
+    geom_same = (meta.get("sections_geometry_sha256")
+                 and meta.get("sections_geometry_sha256") == ss.geometry_sha256)
     for key, mine in (("sections_yaml_sha256", ss.file_sha256),
                       ("map_sha256", ss.meta.get("map_sha256"))):
         theirs = meta.get(key)
         rec[key] = {"stage1": theirs, "stage2": mine}
         if theirs and mine and theirs != mine:
+            if key == "sections_yaml_sha256" and geom_same:
+                # 幾何は同じでファイルだけ違う = meta の注記や区間エントリの補正定義が
+                # 増えた (Phase C-ex §9-2 の lateral_correction など)。観測量は同一。
+                warns.append("sections_yaml_sha256 が Stage 1 と違うが幾何 (geometry_sha256) は同一 "
+                             f"({str(theirs)[:16]}... -> {str(mine)[:16]}...)。"
+                             "yaml の注記・補正定義だけの差")
+                continue
             warns.append(f"{key} が Stage 1 と違う "
                          f"({str(theirs)[:16]}... != {str(mine)[:16]}...)。"
                          "違う区間定義／地図で作られた passes.csv")
@@ -1117,6 +1165,9 @@ def aggregate_run(tbl: PassTable, ss: sfsec.SectionSet,
         # --- 走行代表値 ---
         **rv.as_dict(),
         "x_hat_by_section": _jsonable(rv.x_hat_by_section),
+        # Phase C-ex §9-2: 横位置補正の併記列 (x_hat_run とは別。fingerprint にも入れない)
+        "x_hat_by_section_latcorr": _jsonable(rv.x_hat_by_section_latcorr),
+        "lateral_correction": _jsonable(rv.lateral_correction),
         # Phase B: `regress_gap` の帯チェック (sections.yaml `meta.qc.regress_gap_band`)。帯が無ければ None
         "regress_gap_band": band_rec,
         "coverage_min": _jsonable(p2.extreme("coverage", "min")),

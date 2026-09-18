@@ -496,6 +496,53 @@ def test_run_value(tmp: Path) -> None:
           abs(rv.endpoint_gap) < 1e-12, f"{rv.endpoint_gap:+.6f}%")
     raises("未知の estimator は拒否",
            lambda: sfagg2.run_value(tbl, ss, estimator="regression"), "未知")
+
+    # --- 横位置補正の併記列 (Phase C-ex §9-2) --------------------------------
+    check("補正の無い区間集合では x̂_latcorr == x̂_run で applied=False",
+          rv.x_hat_run_latcorr == rv.x_hat_run and rv.lateral_correction["applied"] is False
+          and rv.lateral_correction["spec"] == {}
+          and rv.lateral_correction["by_section"][ss.ids[0]]["lat_off_med_m"] == -0.15)
+    ss_lc = synth_sectionset()
+    sid0, sid1 = ss_lc.ids[0], ss_lc.ids[1]
+    lc0 = sfsec.LateralCorrection(slope_per_m=0.001155, lat_ref_m=0.0, source="test")
+    ss_lc.sections[0] = sfsec.replace(ss_lc.sections[0], lateral_correction=lc0)
+    rv_lc = sfagg2.run_value(tbl, ss_lc)
+    want_s0 = X_HAT_RUN1[sid0] - 0.001155 * (-0.15 - 0.0)
+    want_run = rv.x_hat_run + w[sid0] * (want_s0 - X_HAT_RUN1[sid0])
+    check("x̂_run は補正を足しても 1 ビットも動かない", rv_lc.x_hat_run == rv.x_hat_run)
+    check("補正のある区間だけ x̂_s − slope·(lat − ref) になる",
+          abs(rv_lc.x_hat_by_section_latcorr[sid0] - want_s0) < 1e-15
+          and rv_lc.x_hat_by_section_latcorr[sid1] == rv.x_hat_by_section[sid1])
+    check("x̂_latcorr = Σ w_s x̂_s,latcorr (同じ長さ重み)",
+          abs(rv_lc.x_hat_run_latcorr - want_run) < 1e-14,
+          f"{rv_lc.x_hat_run_latcorr:.12f} vs {want_run:.12f}")
+    check("右寄り (lat<0) なら x̂ は上がる (勾配が正、左が正)",
+          rv_lc.x_hat_run_latcorr > rv_lc.x_hat_run)
+    lb = rv_lc.lateral_correction
+    check("記録: applied / spec / 区間別の shift",
+          lb["applied"] is True and list(lb["spec"]) == [sid0]
+          and abs(lb["by_section"][sid0]["shift"] - (want_s0 - X_HAT_RUN1[sid0])) < 1e-15
+          and lb["by_section"][sid1]["slope_per_m"] is None and lb["by_section"][sid1]["shift"] == 0.0
+          and abs(lb["shift_pct"] - 100.0 * (want_run - rv.x_hat_run) / rv.x_hat_run) < 1e-9)
+    # lat_ref を動かすと定数シフトだけ (Δ・σ_run が基準に依らないことの単体版)
+    ss_ref = synth_sectionset()
+    ss_ref.sections[0] = sfsec.replace(ss_ref.sections[0],
+                                       lateral_correction=sfsec.replace(lc0, lat_ref_m=0.2))
+    rv_ref = sfagg2.run_value(tbl, ss_ref)
+    check("lat_ref を 0.2 m 動かすと x̂_latcorr は w_s·slope·0.2 だけ動く",
+          abs((rv_ref.x_hat_run_latcorr - rv_lc.x_hat_run_latcorr) - w[sid0] * 0.001155 * 0.2) < 1e-15)
+    # 補正のある区間の lat_off_med_m が欠けたら latcorr 列は出さない (部分集合を作らない)
+    nolat = mutate(tmp, ss_lc, sid0, lat_off_med_m=float("nan"))
+    rv_nl = sfagg2.run_value(nolat, ss_lc)
+    check("補正区間の lat_off_med_m が nan なら x̂_latcorr は None (x̂_run は出る)",
+          rv_nl.x_hat_run_latcorr is None and rv_nl.x_hat_run is not None
+          and rv_nl.lateral_correction["by_section"][sid0]["shift"] is None)
+    nolat1 = mutate(tmp, ss_lc, sid1, lat_off_med_m=float("nan"))
+    check("補正の無い区間の lat が nan でも x̂_latcorr は出る",
+          sfagg2.run_value(nolat1, ss_lc).x_hat_run_latcorr is not None)
+    check("run.json にも載る (x_hat_run_latcorr / x_hat_by_section_latcorr / lateral_correction)",
+          all(k in sfagg2.aggregate_run(tbl, ss_lc) for k in
+              ("x_hat_run_latcorr", "x_hat_by_section_latcorr", "lateral_correction")))
     check("`regression` ではなく `regress_arc` が正しい名前",
           "regress_arc" in sfagg2.ESTIMATORS and "regression" not in sfagg2.ESTIMATORS)
 
