@@ -207,9 +207,12 @@ _EXTRA_KEY_DEFAULTS: dict = {
 # `AggregationParams.delta_model` の取りうる値。先頭が既定。
 DELTA_MODELS: tuple[str, ...] = ("regress_slope", "endpoint")
 
-# `AggregationParams` の 18 キーのうち 17 を 2 群に分ける (`max_lat_offset_m` だけ
-# どちらにも入れていない)。**意味が違う**ので、Stage 1 の記録と
+# `AggregationParams` の 18 キーを 2 群に分ける。**意味が違う**ので、Stage 1 の記録と
 # 食い違ったときの重さも違う (実装 #7 の `sfagg.config` がこの分割で fatal / warn を決める)。
+# `max_lat_offset_m` (B8b) は長くどちらにも入っておらず、`sfagg.config` の突合で
+# 「窓の定義の差 = fatal」に落ちていた。Stage 1 は `path_gates` の結果を meta.json に
+# 記録するだけで passes.csv は変わらないので、`max_lat_range_m` と同じ GATE 側
+# (2026-09-17、Phase C 実施記録 §13: 1.75 → 2.5 m に変えたときに判明)。
 #
 #   WINDOW_KEYS  観測量そのものの定義。Stage 1 が passes.csv を作るときに使う。
 #                食い違ったら **観測量が凍結条件で作られていない** = 再抽出しかない
@@ -226,7 +229,7 @@ WINDOW_KEYS: tuple[str, ...] = (
     # Phase C-ex: δ の当て方も観測量の値を動かす (同上)。
     "delta_model")
 GATE_KEYS: tuple[str, ...] = (
-    "min_coverage", "min_speed", "max_wz", "max_lat_range_m",
+    "min_coverage", "min_speed", "max_wz", "max_lat_range_m", "max_lat_offset_m",
     "max_pose_gap_s", "max_vel_gap_s", "max_imu_gap_s")
 
 

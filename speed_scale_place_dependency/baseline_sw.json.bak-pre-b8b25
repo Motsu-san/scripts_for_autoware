@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "kind": "sf_baseline",
+  "label": "sw",
+  "created_at": "2026-09-16T18:59:58+09:00",
+  "note": "Phase C-ex §12 (2026-09-16): 併記列 x_hat_runs_latcorr を足して再生成 (SW に横位置補正は無いので x_hat_runs と同値)。x_hat_base / fingerprint は §11 の値のまま。旧は baseline_sw.json.bak-pre-latcorr",
+  "n_base": 7,
+  "x_hat_base": 0.9976614463851209,
+  "s_base": 0.00029050490057848106,
+  "s_base_ci": [
+    0.00020053438419314213,
+    0.0005564413079142825
+  ],
+  "ci_level": 0.9,
+  "x_hat_runs": {
+    "113252": 0.9971188476841539,
+    "120221": 0.9978802055683847,
+    "123714": 0.9976946896323078,
+    "140755": 0.9976031545707693,
+    "143704": 0.9980462247401539,
+    "150721": 0.9975697172217692,
+    "162105": 0.9977172852783077
+  },
+  "x_hat_runs_latcorr": {
+    "113252": 0.9971188476841539,
+    "120221": 0.9978802055683847,
+    "123714": 0.9976946896323078,
+    "140755": 0.9976031545707693,
+    "143704": 0.9980462247401539,
+    "150721": 0.9975697172217692,
+    "162105": 0.9977172852783077
+  },
+  "x_hat_base_latcorr": 0.9976614463851209,
+  "lateral_correction": {},
+  "run_ids": [
+    "113252",
+    "120221",
+    "123714",
+    "140755",
+    "143704",
+    "150721",
+    "162105"
+  ],
+  "dates": [
+    "2026-07-23"
+  ],
+  "run_dates": {
+    "113252": "2026-07-23",
+    "120221": "2026-07-23",
+    "123714": "2026-07-23",
+    "140755": "2026-07-23",
+    "143704": "2026-07-23",
+    "150721": "2026-07-23",
+    "162105": "2026-07-23"
+  },
+  "estimator": "regress_arc",
+  "config_fingerprint": "46fbe13fee63aca20e3dcbec2735d7df83573a519fc534b988047bc50bdc8e38",
+  "group_key": "46fbe13fee63aca20e3dcbec2735d7df83573a519fc534b988047bc50bdc8e38@regress_arc",
+  "sections_used": [
+    "sf_044",
+    "sf_102"
+  ],
+  "weights": {
+    "sf_044": 0.6153846153846154,
+    "sf_102": 0.38461538461538464
+  },
+  "delta_ms": 45.9,
+  "map_sha256": "6a623de7ef435fbc36ef6ff7045a462ac1d17226f6e91f2b1a4aa930654da79b",
+  "sections_geometry_sha256": "99df1c89ffca4aa858c10d577e6449a45e4f31b4f620edb31bbac0c6c1e29c33",
+  "regress_gap_pct": {
+    "mean": -0.04547313798932565,
+    "min": -0.06893866522173848,
+    "max": -0.03286104662567217,
+    "n": 7
+  },
+  "sources": [
+    {
+      "run_json": "113252.run.json",
+      "sha256": "134108af368e310f6f15bb2186dd0739ee3f7e07307605631a093c9c3f0ce261",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "120221.run.json",
+      "sha256": "dd346582062ed0b63f99233f84b6ab2e919852c03cd9b3731834ca8f3165675a",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "123714.run.json",
+      "sha256": "a2ad4f46cbc0f8dacd2a2f035059344a29ef1afa35866cf180f6a5e68d3d9119",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "140755.run.json",
+      "sha256": "44b471878ba5524cae023e375664d65d5e0dd6c0d7059057d8de4c4649946262",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "143704.run.json",
+      "sha256": "b9408738779ccf1425d9abe8a4c7e9de25e3412ec5b54714b9d1d94892958c82",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "150721.run.json",
+      "sha256": "a83326e0e1d3bddb23cad1c8bdaf7256cb0de52f04df62a24221e8bcc559594c",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    },
+    {
+      "run_json": "162105.run.json",
+      "sha256": "cb0195a3355fb91e9b5474b6e740ed2e0dc7b2b7a11fc2c535405224c8fdef0a",
+      "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
+    }
+  ]
+}

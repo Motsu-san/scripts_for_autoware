@@ -242,7 +242,10 @@ meta:
     min_speed: 6.0
     max_wz: 0.05
     max_lat_range_m: 3.0
-    max_lat_offset_m: 1.75
+    # B8b (|横オフセット中央値|) は同一性のゲート (並行車線の扱い §6.1)。1.75 → 2.5 m (2026-09-17、Phase C 実施記録 §13):
+    # SW sf_102 を −1.80〜−2.33 m で通った 4 本は一定オフセットの通過で x̂ に横位置依存が無く (日内勾配 −0.008 ± 0.015 %/m)、
+    # 隣車線の中心 (約 3.5 m) とは区別できる。x̂ は動かないが fatal 材料なので fingerprint は割れ、baseline を再生成した。
+    max_lat_offset_m: 2.5
     weights: length
     # δ [ms]: pose に対する velocity_status の stamp オフセット (Phase A)。
     # 観測量 (x_hat_regress_*) に当たり、config_fingerprint の fatal 材料に入る。

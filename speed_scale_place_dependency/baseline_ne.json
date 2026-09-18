@@ -2,8 +2,8 @@
   "schema_version": 1,
   "kind": "sf_baseline",
   "label": "ne",
-  "created_at": "2026-09-16T18:59:58+09:00",
-  "note": "Phase C-ex §12 (2026-09-16): 横位置補正の併記列 (x_hat_runs_latcorr, sf_101 slope +0.1155 %/m, lat_ref 0) を足して再生成。x_hat_base / fingerprint は §11 の値のまま。旧は baseline_ne.json.bak-pre-latcorr",
+  "created_at": "2026-09-17T09:36:31+09:00",
+  "note": "Phase C 実施記録 §13 (2026-09-17): B8b max_lat_offset_m 1.75 → 2.5 m で Stage 2 を再判定して再生成。x̂ は 1 本も動かない (07-23 は B8b 棄却 0 本)。fingerprint のみ更新。旧は baseline_ne.json.bak-pre-b8b25",
   "n_base": 7,
   "x_hat_base": 0.9948749050262858,
   "s_base": 0.00024091233072714223,
@@ -60,8 +60,8 @@
     "163000": "2026-07-23"
   },
   "estimator": "regress_arc",
-  "config_fingerprint": "ec5dee3c4e51c4adbb70601aa7096484e51f907fd8f9f2112b96876baec2bb6a",
-  "group_key": "ec5dee3c4e51c4adbb70601aa7096484e51f907fd8f9f2112b96876baec2bb6a@regress_arc",
+  "config_fingerprint": "842693bf4551f9d7e3659c4584ff1eccea4bd5be0bb8024eb9e62c507c250e57",
+  "group_key": "842693bf4551f9d7e3659c4584ff1eccea4bd5be0bb8024eb9e62c507c250e57@regress_arc",
   "sections_used": [
     "sf_101"
   ],
@@ -80,37 +80,37 @@
   "sources": [
     {
       "run_json": "114350.run.json",
-      "sha256": "1e3ca793b0aebd3f25094c3da72c2b0577b7744d96c160d7a4cf8dea81461d9d",
+      "sha256": "737a9a9874e5e140d09f383b440038ac3ebcb7a2c7c1c2971ae4f00a46d19b46",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "121127.run.json",
-      "sha256": "55118efb7fa61ba6b91971ee3d1dc9da4974f2d0e91b1a121bdcf81454712268",
+      "sha256": "0cb673f9fce432b1ac5db035b637c238723b30e7ec56c518dc665b4c6d01756c",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "124436.run.json",
-      "sha256": "d3ed407c46d6f5a20a1e6c1a371d632a38600f9a1607bd61b5637887e847f784",
+      "sha256": "e8dedd7102c6b768d530c934baf6acf5d8ab579bb189aead4a441068905245d6",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "141716.run.json",
-      "sha256": "a69175c92e524fd5760db032e47700e8cc79ef5be1c06fb85cf84904ba278715",
+      "sha256": "b3e7a7c9ea862464b08dff0eeedba01a8f6e20c042a6465af51513d00000967e",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "144447.run.json",
-      "sha256": "b4c7fb35c087f71b8c80b40cc7cd8635ad5373718874892518d9b054c0363bfe",
+      "sha256": "aa78ed8e8896073705d554884abda1b28cd3f0b6ccf060ada0d72ff08f875938",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "152009.run.json",
-      "sha256": "04d891826fc8418ab06a072b469fa9ec80b311c354ceb28bcbcdfaad7fbc1cb3",
+      "sha256": "3e39923919d47eee7752c8d9e2523b1ec58f73f94f527ae8defd78896daccac7",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     },
     {
       "run_json": "163000.run.json",
-      "sha256": "b5d98716eb6a4b8561b5f5b8316b1ef0e1a8ec9ca30bf7319607a32e5aebf6d1",
+      "sha256": "b24c78fe5c5c51345d50ac72082668d22ab89fa218ac31ea8a075f199759a561",
       "stage1_tool_version": "62d1bf23533dee88ad02065e0ef56a4fd116f7f39e42adf7eb575a413f1661e0"
     }
   ]

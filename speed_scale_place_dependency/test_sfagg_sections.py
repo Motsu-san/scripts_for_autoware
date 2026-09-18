@@ -414,6 +414,14 @@ def test_aggregation_params() -> None:
     # **δ は窓側 (fatal)。** 食い違ったら再抽出しかない (x̂ の値そのものが違うため)。
     check("δ は WINDOW_KEYS (fatal) で、GATE_KEYS ではない",
           "delta_ms" in sfsec.WINDOW_KEYS and "delta_ms" not in sfsec.GATE_KEYS)
+    # **B8b の閾値は GATE 側 (warn)。** Stage 1 の passes.csv は max_lat_offset_m に依らない
+    # (path_gates の結果は meta.json に記録されるだけ)。judge し直しは正当な操作。
+    check("max_lat_offset_m (B8b) は GATE_KEYS で、WINDOW_KEYS ではない",
+          "max_lat_offset_m" in sfsec.GATE_KEYS and "max_lat_offset_m" not in sfsec.WINDOW_KEYS)
+    check("WINDOW_KEYS + GATE_KEYS が AggregationParams の全キーを覆う",
+          set(sfsec.WINDOW_KEYS) | set(sfsec.GATE_KEYS) == set(sfsec.AggregationParams().as_meta_full().keys())
+          if hasattr(sfsec.AggregationParams(), "as_meta_full") else
+          set(sfsec.WINDOW_KEYS) | set(sfsec.GATE_KEYS) == {f.name for f in __import__("dataclasses").fields(sfsec.AggregationParams)})
 
 
 # ---------------------------------------------------------------------------

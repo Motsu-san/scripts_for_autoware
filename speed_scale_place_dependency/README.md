@@ -1366,6 +1366,18 @@ python3 phase_c_day_qc.py 0721
 P2 の採否、`config_fingerprint` の一致、δ 検算、`regress_gap` の帯内外、pose 間隔、群ごとの平均と SE を出す。
 **棄却された走行は、落ちた区間とゲートを実測値つきで並べる**（例: `sf_102: lat_off_med_m=-1.947`）。
 
+## B8b（`max_lat_offset_m`）は 2.5 m — 2026-09-17 の変更と、B8 を締めない理由
+
+Phase C 実施記録 §13。`sf_measurement_sections_{sw,ne}_a4_53_a9_53.yaml` の `meta.aggregation.max_lat_offset_m` を **1.75 → 2.5 m** にした。
+SW `sf_102` を −1.80〜−2.33 m の**一定オフセット**で通った 4 本（レンジ 0.5〜1.2 m、wz ≤ 0.016）が B8b で落ちていたが、隣車線の中心（約 3.5 m）とは区別でき、
+`sf_102` の x̂ に横位置依存は無い（日内勾配 −0.008 ± 0.015 %/m）。B8b は精度ではなく同一性のゲート（並行車線の扱い §6.1）なので、区間ポリラインが車線中心にある前提で 2.5 m まで広げてよい。
+
+- **x̂ は動かない**が、閾値は fingerprint の材料なので digest が動く。Stage 2 を 70 本回し直し、`baseline_{sw,ne}.json` を同じ 07-23 の 7 本から再生成した（$\hat{x}_{base}$ 不変）。旧は `runs_*.bak-pre-b8b25/`、`baseline_*.json.bak-pre-b8b25`。
+- **`max_lat_offset_m` は `GATE_KEYS`**（`sfagg/sections.py`）。それまでどちらにも入っておらず、Stage 1 との突合で fatal になっていた。Stage 1 の passes.csv はこの値に依らない。
+- **B8（`max_lat_range_m` 3.0 m）は締めない。** 斜めの直進や緩やかな横移動は x̂ = D_arc / D_wheel を汚さない（分子も分母も同じ経路を測る）。回避走行の害はヨーレート（B7）、減速（v_min / dv/D / δ 補正量）に出る。加えて 1.75 m 以下にするとベースライン 07-23 の走行（`sf_044` レンジ 1.94 m）が落ちる。
+
+---
+
 ## 路面ウェットの判定 — `phase_c_weather_join.py --wet-policy`
 
 Phase C §2.4。降雨中だけでなく、前日などの降雨で路面が濡れている可能性が高い走行も外す。
