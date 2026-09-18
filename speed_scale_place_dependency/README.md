@@ -1378,6 +1378,55 @@ python3 phase_c_day_qc.py 0721
 P2 の採否、`config_fingerprint` の一致、δ 検算、`regress_gap` の帯内外、pose 間隔、群ごとの平均と SE を出す。
 **棄却された走行は、落ちた区間とゲートを実測値つきで並べる**（例: `sf_102: lat_off_med_m=-1.947`）。
 
+# 横位置と x̂ の日別相関 — `phase_c_lat_corr_by_day.py`
+
+Phase C 実施記録 §4.2 の「区間 × 日の r(x̂, lat_med)」表を再現し、乾いた走行だけで引き直す（C-ex §13）。
+`runs_{sw,ne}53_{pa,pb}/` の passes.csv だけを読み、区間ごとに `found == True` の全通過を使う（P2 の採否は見ない）。
+
+```bash
+python3 phase_c_lat_corr_by_day.py                                   # 現行 δ
+python3 phase_c_lat_corr_by_day.py --runs-suffix .bak-delta-endpoint  # 元の §4.2 の表を再現
+```
+
+雨中（07-28 の 15〜17 時、NE 3 本 + SW 3 本）を除いた日別 r、プール勾配、日固定効果つき勾配、07-28 の 1 本ごとの内訳を出す。
+
+---
+
+# 別区間で横位置勾配が出るか — `phase_c_lat_slope_by_section.py`
+
+`sf_101` の横位置依存（+0.116 %/m、C-ex §12.1）が区間固有か NE 側全体かを見る（C-ex §16）。
+NE ルート上には Stage A 基準を満たす別区間が無いので、`extract_sf_measurement_sections.py` を緩めた基準
+（min_length 30 / min_clearance 5 / min_radius 250 / max_grade 0.02 / min_speed_limit 20）で切った候補から
+自車線で通過できる 9 区間と `sf_101` を `phase_c_latscan_sections_ne.yaml` にまとめ、Stage 1 だけを 34 本に回し直す。
+
+```bash
+# Stage 1 の再抽出（1 本 4 s。本番 runs_ne53_{pa,pb}/ は触らない。bag は runs_ne53_*/ の meta.json の path）
+python3 sf_extract_run.py --bag <2 段目 bag> --sections phase_c_latscan_sections_ne.yaml     --map <lanelet2_map.osm> --run-id <run_id> -o runs_ne53_latscan_{pa|pb} --no-ticks --no-sha256
+python3 phase_c_lat_slope_by_section.py --json phase_c_lat_slope_by_section_ne_20260917.json     --fig ../docs/localization/figures/phase_c_ex_fig4_lat_slope_by_section.png
+```
+
+出すのは 5 表: A 区間ごとの勾配（プール / 日固定効果つき、日抜き、高レバレッジ抜き）、B 走行レベルの混同の検査
+（他区間の x̂ を `sf_101` の横位置で説明できるか）、C 日別 r、D 雨中 − 乾き の区間ごとの差、
+E 区間ごとの日効果（07-23 比）を SW 2 区間と並べる。**走査用の区間は測定区間ではない**（判定・ベースラインには使わない）。
+
+---
+
+# 07-21 と 07-23 の再比較（$N_{base}$ と `151355` の判断材料）— `phase_c_nbase_recheck.py`
+
+δ 補正式の修正（C-ex §10）と横位置補正列（C-ex §12）を当てた値で、07-21 を 07-23 に合流させて $N_{base}$ を上げてよいか、
+`0721_151355` を判定群に残してよいかの材料を出す（C-ex §15）。`runs_{sw,ne}53_{pa,pb}/*.run.json`（P2 合格のみ）と
+気温補正のための気象庁 CSV（`phase_c_weather_join.py` と同じ）を読む。**ベースライン json は書かない**（合流は数値の試算だけ）。
+
+```bash
+python3 phase_c_nbase_recheck.py [--csv ~/Downloads/data.csv] [--wet-policy default|strict]
+```
+
+出すのは 3 表: A 07-21 対 07-23 の日平均差（列 × `151355` 込み/除く × 生値/30 ℃ 補正、日内分散の F）、
+B 合流の試算（$N_{base}$ 7 → 15 にしたときの x̂_base / s_base / c(N) / プール σ̂ / 完了条件）、
+C 日内 leave-one-out z（各走行を同日の他の走行で測り |z| ≥ 2 を列挙）。
+
+---
+
 ## B8b（`max_lat_offset_m`）は 2.5 m — 2026-09-17 の変更と、B8 を締めない理由
 
 Phase C 実施記録 §13。`sf_measurement_sections_{sw,ne}_a4_53_a9_53.yaml` の `meta.aggregation.max_lat_offset_m` を **1.75 → 2.5 m** にした。
@@ -1387,6 +1436,39 @@ SW `sf_102` を −1.80〜−2.33 m の**一定オフセット**で通った 4 �
 - **x̂ は動かない**が、閾値は fingerprint の材料なので digest が動く。Stage 2 を 70 本回し直し、`baseline_{sw,ne}.json` を同じ 07-23 の 7 本から再生成した（$\hat{x}_{base}$ 不変）。旧は `runs_*.bak-pre-b8b25/`、`baseline_*.json.bak-pre-b8b25`。
 - **`max_lat_offset_m` は `GATE_KEYS`**（`sfagg/sections.py`）。それまでどちらにも入っておらず、Stage 1 との突合で fatal になっていた。Stage 1 の passes.csv はこの値に依らない。
 - **B8（`max_lat_range_m` 3.0 m）は締めない。** 斜めの直進や緩やかな横移動は x̂ = D_arc / D_wheel を汚さない（分子も分母も同じ経路を測る）。回避走行の害はヨーレート（B7）、減速（v_min / dv/D / δ 補正量）に出る。加えて 1.75 m 以下にするとベースライン 07-23 の走行（`sf_044` レンジ 1.94 m）が落ちる。
+
+---
+
+# 日内 σ_run の見直しと必要 N の再試算 — `phase_c_within_day_sigma.py`
+
+Phase C 実施記録 §10.3-7 → §12。計画 §0.6 の「日内 σ_run ≈ 0.040%、必要 N 40 / 49」を、5 日（07-21 / 23 / 27 / 28 / 30）・δ 修正後の値で引き直す。
+入力は `phase_c_nbase_recheck.py` と同じ（`runs_{sw,ne}53_{pa,pb}/*.run.json` の P2 合格 + passes.csv の走行中央時刻 + 気象庁 CSV）。
+**ベースライン json も run.json も書かない。** $N_{base}$ は 7 が現行で、他の $N_{base}$ は計画 §0.6 と同じ感度の試算。
+
+```bash
+python3 phase_c_within_day_sigma.py [--csv ~/Downloads/data.csv] [--wet-policy default|strict] [--json phase_c_within_day_sigma_YYYYMMDD.json]
+```
+
+群 × 列（SW: `x_hat_run` / NE: `x_hat_run`, `x_hat_run_latcorr`）× 部分集合（全走行 = `sf_sigma_run.py` の土俵 / 乾のみ = 計画 §2.4 の既定）ごとに 4 表:
+A 日ごとの n / x̄ / 日内 sd（90% CI）と 07-23 との分散比 F、
+B 日内 σ_w（一元配置の残差。5 日 / 判定 4 日、90% CI）、Bartlett の等分散検定、判定 4 日を 1 群にした sd（日効果込み）、
+C 必要 N（$N_{base}$ 7 / 10 / 14 / 21 × σ̂ の候補 {旧前提, σ_w, σ_w の CI 上限, 最悪日 sd}。**プール CI / 非プール CI（点推定）** を併記。計画 §0.6 の 40 / 49 は非プール、Phase B §7 の 36 / 45 はプール）、
+D 1 日に N 本取れたとき通るために要る σ̂_run（点推定の上限 c(N)、CI の上限 σ_pass(N) = c(N)/f_up、実測 σ_w との比、$N_{base}$→∞ の上限）と、各取得日をその物差しに当てた合否。
+
+---
+
+# NDT 診断値の横位置層別 — `phase_c_ndt_lat_stratify.py`
+
+NE `sf_101` の x̂ が横位置に依存する（C-ex §5）のが NDT の収束品質の変化によるものかを、2 段目 bag の `/diagnostics` で確かめる（C-ex §14）。
+`runs_ne53_{pa,pb}/` の meta.json から 2 段目 bag を開き、`ndt_scan_matcher: scan_matching_status` のうち区間 [t_entry, t_exit] のサンプルを取る（1 本 0.5 s）。
+
+```bash
+python3 phase_c_ndt_lat_stratify.py [--no-fig] [--csv OUT.csv]
+```
+
+run ごとの TP / NVTL / 反復回数 / initial_to_result 距離 / 振動数 / 実行時間と trace の NDT 補正量、横位置 3 層の平均 ± SE、
+横位置への回帰と x̂ との偏相関、雨中と乾きの比較を出し、`phase_c_ndt_lat_ne_<日付>.csv` と `docs/localization/figures/phase_c_ex_fig3_ndt_vs_lat.png` を書く。
+`rosbag2_py` と `diagnostic_msgs`（ROS 2 環境）が要る。
 
 ---
 
