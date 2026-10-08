@@ -9,7 +9,7 @@
 #       [--stop-on-error] [--skip-missing] [--dry-run] [--log-dir DIR] \
 #       [-- <全エントリ共通で追加する launch_autoware.sh 引数...>]
 #
-# LIST_FILE の書式(1 行 1 再生。'#' 以降はコメント、空行は無視):
+# LIST_FILE の書式(1 行 1 再生。行頭または空白の後の '#' 以降はコメント、空行は無視):
 #   <MAP_PATH> <ROSBAG_PATH> [POSE_SOURCE_ID] [SAVE_LAUNCH_LOG] [TOPIC_TYPE] [--rate 0.2 ...]
 #   - 行の内容はそのまま launch_autoware.sh の引数として渡される(-t / -T / --rate なども行ごとに書ける)
 #   - '~' と '$HOME' は展開される
@@ -105,7 +105,12 @@ parse_list_stream() {
     while IFS= read -r line || [ -n "$line" ]; do
         lineno=$((lineno + 1))
         line="${line%%$'\r'}"
-        line="${line%%#*}"                       # コメント除去
+        if [[ "$line" =~ ^[[:space:]]*# ]]; then
+            continue
+        fi
+        if [[ "$line" =~ ^(.*[^[:space:]])[[:space:]]+#.*$ ]]; then
+            line="${BASH_REMATCH[1]}"             # 空白の後のコメントを除去
+        fi
         line="${line#"${line%%[![:space:]]*}"}"  # 前後の空白除去
         line="${line%"${line##*[![:space:]]}"}"
         [ -z "$line" ] && continue

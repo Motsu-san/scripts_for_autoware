@@ -1,6 +1,6 @@
 # run_replay_list.sh 用のリスト例
 # 書式: <MAP_PATH> <ROSBAG_PATH> [POSE_SOURCE_ID] [SAVE_LAUNCH_LOG] [TOPIC_TYPE] [オプション...]
-#   - '#' 以降はコメント、空行は無視
+#   - 行頭または空白の後の '#' 以降はコメント、空行は無視
 #   - '~' / '$HOME' は展開される
 #   - パスに空白が含まれる場合はタブ区切りにする
 #   - -t / -T / --rate / --record-rviz などは行ごとに追記可能
