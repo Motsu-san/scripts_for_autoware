@@ -1214,7 +1214,15 @@ Phase C §2.2 / §2.3。気象庁「過去の気象データ・ダウンロー�
 
 ```bash
 python3 phase_c_weather_join.py --csv ~/Downloads/data.csv
+# 日ごとに自動取得した CSV をまとめて渡す（2026-10-07〜）
+python3 fetch_jma_weather.py --date 2026-07-30 -o results/weather/   # 07-28 00 時〜07-30 24 時
+python3 phase_c_weather_join.py --csv results/weather/jma_a0371_*.csv
 ```
+
+`fetch_jma_weather.py` は気象庁 obsdl の POST（`risk/obsdl/show/table`）で、羽田の気温・降水量を
+**取得日の 2 日前から**取る（路面判定は 48 h 遡るため）。当日ぶんは obsdl に無いので、アメダス JSON の毎正時値で埋める
+（品質情報列 `rt`）。出力は手で落とした `data.csv` と同じ列配置。既存 65 走行の路面判定は手で落とした CSV と全件一致した。
+詳細は [キャンペーン計画](../docs/localization/campaign/campaign_automation_plan.md) の「気象データの取得」。
 
 走行の中央時刻は `*.passes.csv` の `t_entry_ns` / `t_exit_ns` の最小・最大の中点（JST）。
 気温は毎正時の線形補間、降水量は「その時刻までの 1 時間」の積算なので直前 1 / 3 / 12 時間に遡って合計する。

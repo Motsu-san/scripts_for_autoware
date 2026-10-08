@@ -1,0 +1,118 @@
+# キャンペーン設定の雛形（実装 #13）。**バージョン管理下に置く。**
+#
+# 使い方:
+#   cp campaign_example.yaml campaign_<name>.yaml && 編集
+#   python3 sf_campaign.py --config campaign_<name>.yaml --dry-run
+#   python3 sf_campaign.py --config campaign_<name>.yaml
+#
+# 設計: docs/localization/campaign/campaign_automation_plan.md
+schema_version: 1
+name: odaiba_autumn            # 作業ディレクトリ results/campaigns/<name>/ の名前
+
+# --- 取得元 -----------------------------------------------------------------
+# Mobility Observer の URL をそのまま書ける。project_id / vehicle_ids /
+# webauto_environment_ids / date_from / date_to がここから埋まる。
+# **下に明示した項目のほうが優先される**（URL は出発点）。
+url: https://console.mob.tier4.jp/projects/x2_dev/rosbag?from_ts=1774969200&to_ts=1791414451&query=project_id%3A%28x2_dev%29+vehicle_id%3A%28e14508f0-5cc8-410c-886b-23aea4a8d5d8%2C383ab402-f954-453c-bab7-3879184d1c0d%29+environment_id%3A%28ce963c1f-1ee9-4357-b0b6-00b6b6ae5984%29
+
+# URL を使わずに直接書く場合（どちらでもよい）:
+# project_id: x2_dev
+#
+# 同じ車両。**車両そのままに ID が変わることがある**ので複数書ける。
+# ツールは「同じ車両かどうか」を知らないので、ここに書かれたものを同じ車両として扱う。
+# （実データでは 2026-08-24 → 08-25 で ID が完全に切り替わっている）
+# vehicle_ids:
+#   - e14508f0-5cc8-410c-886b-23aea4a8d5d8
+#   - 383ab402-f954-453c-bab7-3879184d1c0d
+#
+# 走行サイト。webauto の search に渡して**サーバ側で**絞る。
+# ★ これは webauto の environment_id（お台場・羽田などの走行環境）で、
+#   sfagg の environment_id（LL2 の degenerate_area = トンネル内/外、
+#   Stage 1 の env_all_zero ゲートに使う）とは**全く別物**。
+# webauto_environment_ids:
+#   - ce963c1f-1ee9-4357-b0b6-00b6b6ae5984
+
+# 対象日。URL の from_ts/to_ts か、ここで上書きする。
+# date_from: 2026-10-01
+# date_to: 2026-12-31
+# days: [2026-10-01, 2026-10-02]
+
+# 1 日のうち検索する時間帯（JST）。走行時間が決まっているなら狭めると速い。
+day_window:
+  from: "00:00:00"
+  to: "23:59:59"
+
+# --- 地図と実機パラメータ ----------------------------------------------------
+map_file: ~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
+# 適用中 SF のスナップショット（Stage 1 の baseline バケツに残る）。任意。
+# vehicle_param: ~/autoware/src/.../vehicle_velocity_converter.param.yaml
+
+# --- 立ち上げ ---------------------------------------------------------------
+bootstrap:
+  # 先頭の K 日で区間を決める。**この K 日はベースラインに使わない**
+  # （区間を選んだのと同じ走行を使うと選択の偏りが入るため）。
+  section_days: 3
+
+  # ベースラインの凍結条件（計画書 §フェーズ 2）。
+  n_base: 7
+  baseline_min_days: 2
+
+  # Stage A の閾値。現行の確定区間と同じにするなら meta.criteria をそのまま写す。
+  criteria:
+    min_clearance: 53.0        # A4
+    min_length: 53.0           # A9
+    min_deg_clearance: 77.0    # A6
+    min_radius: 500.0          # A3
+    max_grade: 0.005           # A2
+    min_speed_limit: 40.0      # A7
+
+  # 群（方向ごと）。**いまは手書きが要る**（自動のクラスタリングは未実装）。
+  # 区間 ID は Stage A が振るので、1 周目は --dry-run で候補を見てから書く。
+  groups:
+    ne: [sf_101]
+    sw: [sf_102, sf_103]
+
+# --- 期間を通じた同一性の監視 -----------------------------------------------
+# 初日に観測した値を基準に凍結し、以後毎日比べる。**変化は記録するが止めない**。
+#
+# なぜ止めないか: SF に効くのは PCD（点群）地図だが、area_map_version_id は
+# LL2 を含む版 ID なので「PCD が変わったか」を直接は表さない。実測では同じ
+# environment の中で 3 か月に 10 版あり、版が上がるたびに止めると測定が進まない。
+# → 記録して後から切り分けられるようにするのが現時点の最善で、
+#   **PCD 地図の変更検知そのものは今後の課題**。
+#
+# 地図版は **サーバ側で絞れない**（--environment-ids は走行サイトであって
+# 地図版ではなく、area_map_version_id はレスポンスにしか出ない）ので、
+# 期待値と違う log-file はクライアント側で落とす。1 日の中で 2 版が混ざる日が
+# 実在するため（08-04 / 09-16 / 09-24 / 09-25）、判定は log-file 単位。
+watch:
+  # 省略（または null）なら初日の値を基準にする。
+  area_map_version_id: null
+  autoware_version: null
+  catalog_id: null
+  on_change: record            # record（既定・続行） / stop
+  # firmware_release_id は **日ごとに変わる**ので監視しない（記録のみ）
+
+# --- 取得と後始末 -----------------------------------------------------------
+# 1 回の pull-filtered-rosbag に入れる非圧縮サイズの上限（**本数ではない**）。
+# 実測（2026-10-08）: サーバは GiB（2^30）で計算して「GB」と表示しており、
+# 実際の上限は 80 GiB。10 分割（93.70 GiB）を投げると 0.9 秒で拒否される:
+#   Error: total uncompressed file size of the log files [93 GB]
+#          exceeds the limit [80 GB]. Splitting into multiple filtered rosbags
+# 既定は 78 GiB（2.5% の安全マージン）。null で無制限。
+# max_request_bytes: 83751862272
+
+min_free_gb: 60                # 各段の前に要求する空き容量
+keep_bags: false               # false なら日次の最後に bag を消す（passes/trace は残る）
+
+weather_station: a0371         # 羽田（fetch_jma_weather.py の既定）
+
+# --- 集計の条件 -------------------------------------------------------------
+estimator: regress_arc         # Phase A で arc から変えた主推定量
+
+# δ は現行値を引き継いで凍結する（P7: sf_delta_identity.py は今回改修しない）。
+# 値そのものは sections.yaml の meta.aggregation.delta_ms に入る。
+# delta_ms: 45.9
+
+# トピックは省略すると SF 用の 9 本（sfagg.campaign.SF_TOPICS）が使われる。
+# topics: [...]
