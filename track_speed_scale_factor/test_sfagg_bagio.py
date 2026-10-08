@@ -7,6 +7,8 @@
     - トピック型の取り違え -> 読まずに警告
     - big-endian CDR の拒否
     - Channel.window / gap_max_s / n_reordered
+    - ndt の再構成 (生 bag には initial_to_result_relative_pose が無い)
+    - mcap バックエンド (ROS 不要。`mcap` ライブラリがあるときだけ)
 
     python3 test_sfagg_bagio.py
 """
@@ -58,6 +60,12 @@ def enc_imu(t_ns, wz) -> bytes:
     v[3] = 1.0      # orientation.w
     v[15] = wz      # angular_velocity.z
     return _hdr(t_ns, "base_link", 8) + struct.pack("<37d", *v)
+
+
+def enc_pose_cov(t_ns, x, y, z=0.0, q=(0.0, 0.0, 0.0, 1.0)) -> bytes:
+    """PoseWithCovarianceStamped = header + pose(7d) + covariance(36d)。"""
+    return (_hdr(t_ns, "map", 8) + struct.pack("<7d", x, y, z, *q)
+            + struct.pack("<36d", *([0.0] * 36)))
 
 
 def enc_int32(t_ns, value) -> bytes:
@@ -228,6 +236,138 @@ def main() -> int:
             check("BE を拒否", False, "例外が出なかった")
         except bagio.BagError as exc:
             check("BE を拒否", "little-endian" in str(exc))
+
+        print("7b. ndt の再構成 (生 bag)")
+        # 車両の生 bag には initial_to_result_relative_pose が無い。同じ NDT が出す
+        # 結果と初期値から `inverse_transform_pose(result, initial)` で作り直す。
+        t0, dt, n = 1_000_000_000_000_000_000, 10**8, 20
+        # yaw=90deg を向いた車両。world の +y が車体の前方 (+x) になる。
+        q90 = (0.0, 0.0, 2 ** -0.5, 2 ** -0.5)
+        d_raw = tmp / "run_raw"
+        d_raw.mkdir(parents=True, exist_ok=True)
+        base = full_bag(tmp / "_src", n=n, t0=t0, with_ndt=False)
+        src = sqlite3.connect(base / f"_src_0.db3")
+        topics = {}
+        for name, mtype in src.execute("select name, type from topics"):
+            tid = src.execute("select id from topics where name=?", (name,)).fetchone()[0]
+            topics[name] = (mtype, [(t, b) for t, b in src.execute(
+                "select timestamp, data from messages where topic_id=? order by timestamp",
+                (tid,))])
+        src.close()
+        R = bagio.NDT_RECON_TOPICS
+        # 結果は初期値から world の +y に 0.03*i、+x に 0.01*i ずらす。
+        topics[R["ndt_initial"]] = ("geometry_msgs/msg/PoseWithCovarianceStamped",
+            [(t0 + i * dt, enc_pose_cov(t0 + i * dt, 100.0, 200.0, q=q90))
+             for i in range(n)])
+        topics[R["ndt_result"]] = ("geometry_msgs/msg/PoseWithCovarianceStamped",
+            [(t0 + i * dt, enc_pose_cov(t0 + i * dt, 100.0 + 0.01 * i,
+                                        200.0 + 0.03 * i, q=q90))
+             for i in range(n)])
+        write_db3(d_raw / "run_raw_0.db3", topics)
+        run = bagio.open_run(str(d_raw / "run_raw_0.db3")).load()
+        check("ndt が無くても必須欠落にならない (再構成した)", not run.missing_required(),
+              str(run.missing_required()))
+        check("meta に ndt_source=reconstructed", run.meta.get("ndt_source") == "reconstructed")
+        check("再構成の件数が残る",
+              run.meta["ndt_reconstruction"]["n_matched"] == n)
+        check("再構成した旨が warnings に出る",
+              any("再構成した" in w for w in run.warnings), str(run.warnings))
+        # yaw=90deg なので world の +y (0.03*i) が車体前方 (ndt x)、
+        # world の +x (0.01*i) が車体右 = ndt y の **負**。
+        check("進行方向の補正量 = 車体座標の x",
+              np.allclose(run.ndt["x"], [0.03 * i for i in range(n)]),
+              str(run.ndt["x"][:3]))
+        check("横方向の補正量 = 車体座標の y (符号も)",
+              np.allclose(run.ndt["y"], [-0.01 * i for i in range(n)]),
+              str(run.ndt["y"][:3]))
+        check("再構成した Channel の型は PoseStamped (記録版と同じ扱い)",
+              run.ndt.msg_type == "geometry_msgs/msg/PoseStamped")
+
+        # 回転そのものが変わる場合。初期値 yaw=0 / 結果 yaw=90deg なら相対 yaw は 90deg。
+        d_rot = tmp / "run_rot"
+        d_rot.mkdir(parents=True, exist_ok=True)
+        t_rot = dict(topics)
+        t_rot[R["ndt_initial"]] = ("geometry_msgs/msg/PoseWithCovarianceStamped",
+            [(t0 + i * dt, enc_pose_cov(t0 + i * dt, 0.0, 0.0)) for i in range(n)])
+        t_rot[R["ndt_result"]] = ("geometry_msgs/msg/PoseWithCovarianceStamped",
+            [(t0 + i * dt, enc_pose_cov(t0 + i * dt, 0.0, 0.0, q=q90)) for i in range(n)])
+        write_db3(d_rot / "run_rot_0.db3", t_rot)
+        nd = bagio.open_run(str(d_rot / "run_rot_0.db3")).load().ndt
+        check("相対姿勢の回転も作る (qz=sin45, qw=cos45)",
+              np.allclose(nd["qz"], 2 ** -0.5) and np.allclose(nd["qw"], 2 ** -0.5),
+              f"qz={nd['qz'][0]:.4f} qw={nd['qw'][0]:.4f}")
+
+        # stamp がずれた組は捨てる (補間するとノードが出していない値が入る)。
+        d_mis = tmp / "run_mismatch"
+        d_mis.mkdir(parents=True, exist_ok=True)
+        t_mis = dict(topics)
+        t_mis[R["ndt_initial"]] = ("geometry_msgs/msg/PoseWithCovarianceStamped",
+            [(t0 + i * dt + (7 if i % 2 else 0),
+              enc_pose_cov(t0 + i * dt + (7 if i % 2 else 0), 100.0, 200.0, q=q90))
+             for i in range(n)])
+        write_db3(d_mis / "run_mismatch_0.db3", t_mis)
+        run_mis = bagio.open_run(str(d_mis / "run_mismatch_0.db3")).load()
+        check("stamp が一致した組だけ使う (補間しない)",
+              run_mis.meta["ndt_reconstruction"]["n_matched"] == n // 2
+              and len(run_mis.ndt) == n // 2,
+              f"{run_mis.meta['ndt_reconstruction']['n_matched']} / {n}")
+
+        print("7c. pose の出どころ (fatal 材料の素。Phase D 実施記録 §10.3)")
+        check("再構成した走行は vehicle_raw",
+              run.pose_source()[0] == bagio.POSE_SOURCE_VEHICLE_RAW)
+        rec = bagio.open_run(str(tmp / "run_ok")).load()
+        check("ndt が記録されていれば replay", rec.pose_source()[0] == bagio.POSE_SOURCE_REPLAY)
+        check("記録されていれば再構成しない", rec.meta.get("ndt_source") == "recorded")
+        check("どちらにも根拠の文字列がつく",
+              all(len(r.pose_source()[1]) > 10 for r in (run, rec)))
+        # ndt も再構成の材料も無い bag は「欠落」。勝手に replay 扱いしない材料として残す。
+        bare = bagio.open_run(str(full_bag(tmp / "run_bare", n=5, with_ndt=False)
+                                  / "run_bare_0.db3")).load()
+        check("材料も無ければ ndt_source=absent かつ必須欠落",
+              bare.meta.get("ndt_source") == "absent"
+              and bare.missing_required() == ["ndt"], str(bare.missing_required()))
+
+        print("7d. mcap バックエンド (ROS 不要)")
+        try:
+            from mcap.writer import Writer as _McapWriter
+        except ImportError:
+            check("mcap ライブラリが無いので省略 (ros バックエンドに落ちる)", True)
+        else:
+            mp = tmp / "run_mcap.mcap"
+            with mp.open("wb") as fh:
+                w = _McapWriter(fh)
+                w.start()
+                for name, (mtype, msgs) in topics.items():
+                    sid = w.register_schema(name=mtype, encoding="ros2msg", data=b"")
+                    cid = w.register_channel(topic=name, message_encoding="cdr",
+                                             schema_id=sid)
+                    for t, blob in msgs:
+                        w.add_message(channel_id=cid, log_time=t, data=blob,
+                                      publish_time=t)
+                w.finish()
+            bag_m = bagio.open_run(str(mp))
+            check("mcap は既定で mcap バックエンド", bag_m.reader == "mcap")
+            run_m = bag_m.load()
+            check("db3 と同じチャンネルが読める",
+                  {k: len(v) for k, v in run_m.channels.items()}
+                  == {k: len(v) for k, v in run.channels.items()},
+                  str({k: len(v) for k, v in run_m.channels.items()}))
+            for key in ("pose", "velocity", "imu", "ndt"):
+                check(f"  {key} の値が db3 と一致",
+                      all(np.array_equal(run_m[key][f], run[key][f], equal_nan=True)
+                          for f in run[key].fields)
+                      and np.array_equal(run_m[key].t_ns, run[key].t_ns))
+            check("mcap でも ndt を再構成する",
+                  run_m.meta.get("ndt_source") == "reconstructed")
+            meta_m = bag_m.describe()
+            check("describe() が時刻の幅を出す",
+                  {"start_ns", "end_ns", "duration_s"} <= set(meta_m["bags"][0]),
+                  str(sorted(meta_m["bags"][0])))
+            try:
+                bagio.open_run(str(mp), reader="cdr")
+                check("mcap に cdr バックエンドは使えない", False, "例外が出なかった")
+            except bagio.BagError as exc:
+                check("mcap に cdr バックエンドは使えない", "sqlite3 専用" in str(exc))
 
         print("8. 入力エラー")
         for label, arg in (("存在しない bag", str(tmp / "nope")),

@@ -175,6 +175,23 @@ def extract(args) -> int:
           f"imu {len(run.imu):,} / ndt {len(run.ndt):,}"
           + (f"   必須欠落 {missing}" if missing else ""))
 
+    # --- pose の出どころ (実装 #13。Phase D 実施記録 §10.2/§10.3) -------
+    # 生 bag の pose と replay の pose は混ぜられないので、fatal 材料に入れて
+    # グループを分ける。`--pose-source auto` は bag の中身からの**推定**で、
+    # 明示指定が常に優先される。
+    inferred, why = run.pose_source()
+    if args.pose_source == "auto":
+        pose_source, pose_source_origin = inferred, f"推定: {why}"
+    else:
+        pose_source = args.pose_source
+        pose_source_origin = "--pose-source で明示"
+        if pose_source != inferred:
+            print(f"! pose_source: 指定 {pose_source!r} が bag からの推定 {inferred!r} "
+                  f"と違う ({why})。指定を使う", file=sys.stderr)
+    ndt_source = run.meta.get("ndt_source", "absent")
+    print(f"  pose_source {pose_source}  ({pose_source_origin})"
+          + (f" / ndt {ndt_source}" if ndt_source != "recorded" else ""))
+
     # --- env 判定 (LL2)。トピックがあれば V5b も回す --------------------
     map_path = resolve_map(args.sections, ss, args.map)
     envmap = None
@@ -301,6 +318,12 @@ def extract(args) -> int:
         "bags": bag.describe(sha256=not args.no_sha256),
         "topic_map": run.topic_map,
         "topic_presence": run.topic_presence(),
+        # pose / ndt の出どころ。`pose_source` は fatal 材料でもある (混ぜない鍵)。
+        # `ndt_source` は `recorded` / `reconstructed` / `absent` で、warn 相当の記録。
+        "pose_source": pose_source,
+        "pose_source_origin": pose_source_origin,
+        "ndt_source": run.meta.get("ndt_source"),
+        "ndt_reconstruction": run.meta.get("ndt_reconstruction"),
         "missing_required": missing,
         "bag_warnings": run.warnings,
         "channels": {
@@ -357,7 +380,7 @@ def extract(args) -> int:
         ss, params, meta=meta,
         map_sha256=envmap.map_sha256 if envmap else None,
         env_param=args.env_param, node_param=args.node_param,
-        vehicle_param=args.vehicle_param)
+        vehicle_param=args.vehicle_param, pose_source=pose_source)
     meta["config_fingerprint"] = fp.digest
     meta["config"] = fp.as_dict()
 
@@ -462,6 +485,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--run-id", default="", help="省略時は bag ディレクトリ名")
     ap.add_argument("--map", type=Path, default=None,
                     help="lanelet2_map.osm (env 判定)。省略時は sections.yaml の隣")
+    ap.add_argument("--pose-source", default="auto",
+                    choices=("auto", bagio.POSE_SOURCE_REPLAY,
+                             bagio.POSE_SOURCE_VEHICLE_RAW),
+                    help="pose の出どころ。**fatal 材料** (生 bag と replay の走行は "
+                         "混ぜられない: Phase D 実施記録 §10.2)。auto は bag の中身から"
+                         "推定する (ndt が再構成なら vehicle_raw)")
 
     g = ap.add_argument_group("窓とゲート (既定は sections.yaml の meta.aggregation)")
     g.add_argument("--lateral-gate", type=float, default=None, help="横方向ゲート [m]")

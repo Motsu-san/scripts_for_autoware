@@ -110,9 +110,16 @@ def test_fatal_materials(tmp: Path) -> None:
     ss = ta.synth_sectionset()
     base = sfcfg.fatal_materials(ss)
 
-    check("FATAL_KEYS が全部埋まる",
-          sorted(base) == sorted(sfcfg.FATAL_KEYS),
-          str(sorted(set(sfcfg.FATAL_KEYS) ^ set(base))))
+    # `pose_source` だけは既定値 (`"replay"`) のときキーごと省く。**既にある 70 本の
+    # run.json の digest を動かさないため** (材料に増やすと、同じ物理条件の走行なのに
+    # digest が変わって Phase B/C/D のベースラインが全部取り直しになる)。
+    check("既定では pose_source 以外の FATAL_KEYS が全部埋まる",
+          sorted(base) == sorted(k for k in sfcfg.FATAL_KEYS if k != "pose_source"),
+          str(sorted(set(sfcfg.FATAL_KEYS) ^ set(base) - {"pose_source"})))
+    full = sfcfg.fatal_materials(ss, pose_source=sfcfg.POSE_SOURCE_VEHICLE_RAW)
+    check("生 bag なら FATAL_KEYS が全部埋まる",
+          sorted(full) == sorted(sfcfg.FATAL_KEYS),
+          str(sorted(set(sfcfg.FATAL_KEYS) ^ set(full))))
 
     # 設計 §構成の同一性チェックの `meta.aggregation`。`as_meta()` の疎な形ではなく
     # 全 17 キー (実装 #6 残件 2「欠測ゲート 3 本も材料に入れること」+ Phase A の δ)。
@@ -213,9 +220,27 @@ def test_fatal_materials(tmp: Path) -> None:
     check("env 判定の定義が変われば digest が動く",
           fatal_digest(ss_env) != fatal_digest(ss))
 
-    # 構造的な担保: 材料に bag 由来のものが入る経路が存在しない。
-    check("fatal_materials() は sections + params だけを引数に取る",
-          list(inspect.signature(sfcfg.fatal_materials).parameters) == ["ss", "params"])
+    # 構造的な担保: 材料に bag 由来のものが入る経路は **pose_source ただ 1 つ**。
+    # V8④ の「bag の中身で digest が動かない」は `meta` を取らないことで保っている
+    # (→ test_sfagg_aggregate.py) 一方、pose の出どころだけは Phase D 実施記録 §10.3 の
+    # 穴 (生 pose と replay pose が sd 0.11% 違うのに同じ母集団になる) を塞ぐために
+    # **意図的に例外にした**。増やすならここのテストを必ず通ること。
+    check("fatal_materials() の引数は sections + params + pose_source だけ",
+          list(inspect.signature(sfcfg.fatal_materials).parameters)
+          == ["ss", "params", "pose_source"])
+
+    # --- pose_source (実装 #13。Phase D §10.2/§10.3) --------------------
+    d0 = fatal_digest(ss)
+    check("pose_source 既定 (None) と 'replay' は同じ digest = 既存 run.json と互換",
+          sfcfg.digest(sfcfg.fatal_materials(ss, pose_source=None)) == d0
+          and sfcfg.digest(sfcfg.fatal_materials(
+              ss, pose_source=sfcfg.POSE_SOURCE_DEFAULT)) == d0)
+    d_raw = sfcfg.digest(sfcfg.fatal_materials(
+        ss, pose_source=sfcfg.POSE_SOURCE_VEHICLE_RAW))
+    check("生 bag の走行は digest が割れる (replay と混ぜられない)", d_raw != d0)
+    check("同じ pose_source なら決定論的",
+          d_raw == sfcfg.digest(sfcfg.fatal_materials(
+              ss, pose_source=sfcfg.POSE_SOURCE_VEHICLE_RAW)))
 
 
 # ---------------------------------------------------------------------------
@@ -553,6 +578,31 @@ def test_stages(tmp: Path) -> None:
     check("--no-meta は warn issue として残る",
           {"meta_json_absent", "config_warn_unknown"}
           <= {i.code for i in fp2n.issues})
+
+    # --- pose_source の引き継ぎ (実装 #13) ------------------------------
+    # `pose_source` は **fatal なのに Stage 2 が再計算できない唯一の材料**
+    # (bag を読まないと分からない)。Stage 1 の fatal バケツから引き継ぐ。
+    meta_raw = copy.deepcopy(meta)
+    fp1r = sfcfg.build_stage1(ss, meta=meta_raw,
+                              pose_source=sfcfg.POSE_SOURCE_VEHICLE_RAW)
+    meta_raw["config_fingerprint"] = fp1r.digest
+    meta_raw["config"] = fp1r.as_dict()
+    check("生 bag の Stage 1 は replay と digest が割れる", fp1r.digest != fp1.digest)
+    fp2r = sfcfg.build_stage2(ss, meta=meta_raw)
+    check("Stage 2 は pose_source を Stage 1 から引き継ぐ (digest が一致)",
+          fp2r.digest == fp1r.digest, f"{fp2r.short} != {fp1r.short}")
+    check("引き継いだので stage1_config_diff は出ない",
+          not any(i.code == "stage1_config_diff" for i in fp2r.issues),
+          str([str(i) for i in fp2r.issues]))
+    check("生 bag の fatal 材料に pose_source が載る",
+          fp2r.fatal.get("pose_source") == sfcfg.POSE_SOURCE_VEHICLE_RAW)
+    # `--no-meta` では引き継げない。黙って replay 側の digest に化けると
+    # 「生 bag の走行が replay の母集団に混ざる」ので、warn issue を必ず残す。
+    check("--no-meta では pose_source を引き継げない旨の warn が出る",
+          any(i.code == "pose_source_unknown" for i in fp2n.issues),
+          str([i.code for i in fp2n.issues]))
+    check("そのとき digest は replay 側に化ける (警告が効いている証拠)",
+          sfcfg.build_stage2(ss, meta=None).digest == fp1.digest != fp1r.digest)
 
     # --- 食い違いの区分 (実装 #6 残件 3 の「#7 で fatal に上げる」) -----
     p_gate = sfsec.AggregationParams.from_meta(ss.meta, min_speed=8.0)

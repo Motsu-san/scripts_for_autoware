@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""rescore_sf_sections_arc.select_by_expected_yield の自己テスト (実装 #5)。
+"""rescore_sf_sections_arc の自己テスト (実装 #5 / #13)。
 
-合成の (区間 x 走行) 合否行列だけで回す。bag も地図も要らない。
+[1]-[7] は `select_by_expected_yield` を合成の (区間 x 走行) 合否行列だけで回す。
+[8] は読み出し (`load_run`) を合成 bag で回す。どちらも地図は要らない。
 
 実データでは踏めない / 踏んでも気づけない経路をここで押さえる:
 
@@ -16,13 +17,23 @@
       本当に起こる (長い区間と、それと同じ走行でしか通れない短い区間)
     - **決定的であること。** 同点のときに列挙順で答えが変わってはいけない
 
+[8] (実装 #13 / キャンペーン P4) は読み出しを `sfagg.bagio` に一本化したときの退行よけ:
+
+    - 返す配列の**列の順と形**が以前のまま (下流が `N[:, 1]` で素の列を引いている)
+    - .db3 と .mcap で同じ値が出る
+    - ndt が無い生 bag でも再構成されて採点が続く
+
     python3 test_rescore_rollup.py
 """
 
 from __future__ import annotations
 
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rescore_sf_sections_arc as rs  # noqa: E402
@@ -167,6 +178,78 @@ def test_shared_gate_set() -> None:
         check(f"{absent} は P2_GATES に無い", absent not in sfagg.P2_GATES)
 
 
+def test_load_run(tmp: Path) -> None:
+    """読み出しの差し替え (実装 #13) で配列の形と値が動いていないか。"""
+    print("\n[8] 読み出し (sfagg.bagio 経由) の配列の形と値")
+    import test_sfagg_bagio as tb   # 合成 bag のヘルパを借りる
+
+    n = 30
+    d = tb.full_bag(tmp / "rs_ok", n=n)
+    r = rs.load_run(str(d / "rs_ok_0.db3"))
+    # 列の順は以前の read_* の戻りそのまま。ここが動くと採点が静かに壊れる。
+    for key, ncol in (("pose", 8), ("vel", 2), ("imu", 2), ("ndt", 3),
+                      ("env_topic", 2)):
+        check(f"{key} は (N, {ncol}) の float",
+              r[key].shape == (n, ncol) and r[key].dtype == float,
+              f"{r[key].shape} {r[key].dtype}")
+    check("pose の列は t, x, y, ...",
+          np.allclose(r["pose"][:, 1], np.arange(n, dtype=float))
+          and np.allclose(r["pose"][:, 2], 2.0 * np.arange(n)))
+    check("vel の 2 列目は longitudinal_velocity",
+          np.allclose(r["vel"][:, 1], 10.0 + 0.01 * np.arange(n), atol=1e-5))
+    check("imu の 2 列目は wz", np.allclose(r["imu"][:, 1], 0.001 * np.arange(n)))
+    check("ndt の 2,3 列目は補正の縦 / 横",
+          np.allclose(r["ndt"][:, 1], 0.01 * np.arange(n))
+          and np.allclose(r["ndt"][:, 2], -0.02 * np.arange(n)))
+    check("先頭列は stamp [ns] を float にしたもの",
+          r["pose"][0, 0] == float(1_000_000_000_000_000_000))
+
+    # 任意トピックが無い bag。以前は shape (0,) を返していたが、2 次元に揃えた
+    # (下流は len() しか見ないので挙動は同じで、列アクセスで落ちなくなる)。
+    bare = tb.full_bag(tmp / "rs_bare", n=5, with_ndt=False)
+    import sqlite3
+    con = sqlite3.connect(bare / "rs_bare_0.db3")
+    con.execute("delete from messages where topic_id in "
+                "(select id from topics where name=?)",
+                (rs.TOPICS["environment_id"],))
+    con.commit(); con.close()
+    rb = rs.load_run(str(bare / "rs_bare_0.db3"))
+    check("空トピックは (0, k) で返る (len() は 0 のまま)",
+          rb["env_topic"].shape == (0, 2) and len(rb["env_topic"]) == 0,
+          str(rb["env_topic"].shape))
+    # ndt が無い = 生 bag。再構成の材料も無いので空のまま (呼び出し側が中断する)。
+    check("ndt が無く材料も無ければ空", len(rb["ndt"]) == 0)
+
+    # .mcap でも同じ値が出ること (キャンペーンの入力はこちら)。
+    try:
+        from mcap.writer import Writer as _W
+    except ImportError:
+        check("mcap ライブラリが無いので省略", True)
+    else:
+        import sqlite3 as _sq
+        con = _sq.connect(f"file:{d / 'rs_ok_0.db3'}?mode=ro", uri=True)
+        rows = {}
+        for tid, name, mtype in con.execute("select id, name, type from topics"):
+            rows[name] = (mtype, list(con.execute(
+                "select timestamp, data from messages where topic_id=? "
+                "order by timestamp", (tid,))))
+        con.close()
+        mp = tmp / "rs_ok.mcap"
+        with mp.open("wb") as fh:
+            w = _W(fh); w.start()
+            for name, (mtype, msgs) in rows.items():
+                sid = w.register_schema(name=mtype, encoding="ros2msg", data=b"")
+                cid = w.register_channel(topic=name, message_encoding="cdr",
+                                         schema_id=sid)
+                for t, blob in msgs:
+                    w.add_message(channel_id=cid, log_time=t, data=blob, publish_time=t)
+            w.finish()
+        rm = rs.load_run(str(mp))
+        check("mcap が読める (キャンペーンの入力)",
+              all(np.array_equal(rm[k], r[k])
+                  for k in ("pose", "vel", "imu", "ndt", "env_topic")))
+
+
 def main() -> int:
     test_and_is_a_subset()
     test_break_even_is_s_over_s_plus_1()
@@ -175,6 +258,11 @@ def main() -> int:
     test_deterministic()
     test_no_candidate_passes()
     test_shared_gate_set()
+    tmp = Path(tempfile.mkdtemp(prefix="rescore_io_"))
+    try:
+        test_load_run(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     print()
     if _FAILED:
         print(f"NG {len(_FAILED)} 件: " + ", ".join(_FAILED))

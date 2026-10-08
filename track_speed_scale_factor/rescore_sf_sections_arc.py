@@ -161,8 +161,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import math
-import sqlite3
-import struct
 import sys
 from pathlib import Path
 from typing import Optional
@@ -171,6 +169,7 @@ import numpy as np
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sfagg import bagio  # noqa: E402  実装 #13 (キャンペーン P4)
 from sfagg import environment as sfenv  # noqa: E402  実装 #1b
 from sfagg import observable as sfobs  # noqa: E402  実装 #4
 from sfagg import sections as sfsec  # noqa: E402  実装 #2
@@ -212,77 +211,54 @@ TOPICS = dict(
 
 
 # ---------------------------------------------------------------------------
-# bag 読み出し (CDR を直接デコードする。rclpy / rosbag2_py を要求しない)
+# bag 読み出し (sfagg.bagio 経由。実装 #13 / キャンペーン P4)
 # ---------------------------------------------------------------------------
-def _rows(db: Path, topic: str):
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    try:
-        hit = con.execute("select id from topics where name=?", (topic,)).fetchone()
-        if hit is None:
-            return []
-        return list(con.execute(
-            "select data from messages where topic_id=? order by timestamp", (hit[0],)))
-    finally:
-        con.close()
+# 以前はここに sqlite3 + struct の読み出しを素形で持っていた (そちらが
+# `sfagg.bagio` の素形そのもの)。キャンペーンが生 bag (.mcap) を読む必要が出たので
+# **読み出しを bagio に一本化した**。これで Stage B が得たもの:
+#
+#   - .mcap が読める (ROS 不要。生 bag と `pull-filtered-rosbag` の出力)
+#   - ndt (`initial_to_result_relative_pose`) が無い生 bag でも、
+#     `pose_with_covariance` / `initial_pose_with_covariance` から再構成される
+#   - 分割された bag (`_0.db3` / `_1.db3`、カンマ区切り) をまとめて 1 走行として読める
+#   - 型の取り違えを読む前に弾く (`EXPECTED_TYPES`)
+#
+# **採点の中身は何も変えていない。** 返す配列の形 (列の順と dtype) は以前のままで、
+# 下流の `N[:, 1]` のような列アクセスがそのまま動く。
+#
+# 1 点だけ挙動が変わる: 以前は **bag の記録時刻順**に並べていたが、bagio は
+# **メッセージの stamp 順**に並べ直す (`Channel` の約束。ノードのゲートが見ているのも
+# stamp なので一次時刻は stamp)。QoS の詰まりで記録順と stamp 順が食い違う bag では
+# 並びが変わる。`np.interp` / `np.searchsorted` は昇順を前提にしているので、
+# **これは修正であって退行ではない**。実データでの差は下の `--compare-order` で測れる。
+
+# `dtype=float` にそろえるのは下流の都合 (以前からそう)。t_ns は 1.8e18 なので
+# float64 では約 200 ns に量子化されるが、x_hat は秒スケールの窓で決まるので効かない。
+def _cols(ch, *names) -> np.ndarray:
+    """Channel -> (N, 1+len(names)) の float 配列。先頭列は t_ns。"""
+    if not len(ch):
+        return np.empty((0, 1 + len(names)), dtype=float)
+    return np.column_stack(
+        [ch.t_ns.astype(float)] + [np.asarray(ch[n], dtype=float) for n in names])
 
 
-def _header(d: bytes, align: int) -> tuple[int, int]:
-    """CDR の std_msgs/Header を読み、(stamp_ns, header 直後のオフセット) を返す。"""
-    sec, nsec = struct.unpack_from("<iI", d, 4)
-    off = 12
-    (n,) = struct.unpack_from("<I", d, off)
-    off += 4 + n
-    off = 4 + ((off - 4 + align - 1) // align) * align
-    return sec * 10**9 + nsec, off
+def load_run(spec: str) -> dict:
+    """`--bag ID=PATH` の PATH を読み、採点が使う配列一式にする。
 
-
-def read_pose(db: Path, topic: str) -> np.ndarray:
-    """-> (t_ns, x, y, z, qx, qy, qz, qw)"""
-    out = []
-    for (d,) in _rows(db, topic):
-        t, off = _header(d, 8)
-        out.append((t,) + struct.unpack_from("<7d", d, off))
-    return np.asarray(out, dtype=float)
-
-
-def read_velocity(db: Path, topic: str) -> np.ndarray:
-    """-> (t_ns, longitudinal_velocity)"""
-    out = []
-    for (d,) in _rows(db, topic):
-        t, off = _header(d, 4)
-        (lon,) = struct.unpack_from("<f", d, off)
-        out.append((t, lon))
-    return np.asarray(out, dtype=float)
-
-
-def read_imu_wz(db: Path, topic: str) -> np.ndarray:
-    """-> (t_ns, angular_velocity.z)。orientation 4d + covariance 9d の後ろ。"""
-    out = []
-    for (d,) in _rows(db, topic):
-        t, off = _header(d, 8)
-        (wz,) = struct.unpack_from("<d", d, off + 15 * 8)
-        out.append((t, wz))
-    return np.asarray(out, dtype=float)
-
-
-def read_ndt(db: Path, topic: str) -> np.ndarray:
-    """-> (t_ns, position.x, position.y) = NDT 補正の縦 / 横"""
-    out = []
-    for (d,) in _rows(db, topic):
-        t, off = _header(d, 8)
-        v = struct.unpack_from("<7d", d, off)
-        out.append((t, v[0], v[1]))
-    return np.asarray(out, dtype=float)
-
-
-def read_int32(db: Path, topic: str) -> np.ndarray:
-    """-> (t_ns, data)。tier4_debug_msgs/Int32Stamped。"""
-    out = []
-    for (d,) in _rows(db, topic):
-        sec, nsec = struct.unpack_from("<iI", d, 4)
-        (v,) = struct.unpack_from("<i", d, 12)
-        out.append((sec * 10**9 + nsec, v))
-    return np.asarray(out, dtype=float)
+    PATH はディレクトリ / .db3 / .mcap / カンマ区切り (`bagio.resolve_bag_paths`)。
+    """
+    rb = bagio.open_run(spec)
+    run = rb.load(topic_map=TOPICS)
+    return {
+        "bag": rb,
+        "run": run,
+        "pose": _cols(run.pose, "x", "y", "z", "qx", "qy", "qz", "qw"),
+        "vel": _cols(run.velocity, "longitudinal_velocity"),
+        "imu": _cols(run.imu, "wz"),
+        # NDT 補正の縦 / 横 = 相対姿勢の position.x / position.y
+        "ndt": _cols(run.ndt, "x", "y"),
+        "env_topic": _cols(run.channels["environment_id"], "data"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -679,7 +655,8 @@ def main() -> None:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("candidates", type=Path, help="Stage A のルート限定候補 yaml")
     ap.add_argument("--bag", action="append", required=True, metavar="ID=PATH",
-                    help="走行 ID と .db3 のパス。複数指定可")
+                    help="走行 ID と bag のパス。.db3 / .mcap / bag ディレクトリ / "
+                         "カンマ区切りの複数チャンク。複数指定可")
     ap.add_argument("--b3-mode", choices=("qc", "gate"), default="qc",
                     help="B3 (|a_long| p90) をハードゲートにするか QC 記録に留めるか。"
                          "既定 qc = 記録のみ。理由は本ファイル冒頭の docstring 参照")
@@ -769,11 +746,13 @@ def main() -> None:
         if "=" not in spec:
             sys.exit(f"--bag は ID=PATH 形式: {spec}")
         rid, path = spec.split("=", 1)
-        db = Path(path).expanduser()
-        if not db.exists():
-            sys.exit(f"bag が無い: {db}")
-        pose = read_pose(db, TOPICS["pose"])
-        env_topic = read_int32(db, TOPICS["environment_id"])
+        try:
+            loaded = load_run(path)
+        except bagio.BagError as e:
+            sys.exit(f"{rid}: {e}")
+        db = Path(loaded["bag"].paths[0])
+        pose = loaded["pose"]
+        env_topic = loaded["env_topic"]
         if args.env_source == "ll2":
             # 実装 #1b。LL2 の degenerate_area 点-多角形判定で env_id を作り直す。
             # トピック (debug 出力) への依存を切るのが目的で、値そのものは変わらない
@@ -785,15 +764,21 @@ def main() -> None:
         runs[rid] = dict(
             path=db,
             pose=pose,
-            vel=read_velocity(db, TOPICS["velocity"]),
-            imu=read_imu_wz(db, TOPICS["imu"]),
-            ndt=read_ndt(db, TOPICS["ndt"]),
+            vel=loaded["vel"],
+            imu=loaded["imu"],
+            ndt=loaded["ndt"],
             env=env_used,
             env_topic=env_topic,
+            run=loaded["run"],
         )
         r = runs[rid]
+        # bag が読めなかった理由 (トピックが無い / 型が違う) は黙らせない。
+        for w in loaded["run"].warnings:
+            print(f"  ! {w}")
         print(f"{rid}: pose {len(r['pose']):,} / vel {len(r['vel']):,} / imu {len(r['imu']):,} "
-              f"/ ndt {len(r['ndt']):,} / env {len(r['env']):,} ({args.env_source})")
+              f"/ ndt {len(r['ndt']):,} / env {len(r['env']):,} ({args.env_source})"
+              + (f"  [ndt {loaded['run'].meta.get('ndt_source')}]"
+                 if loaded["run"].meta.get("ndt_source") != "recorded" else ""))
         if args.env_source == "ll2" and len(env_topic):
             # V5b をここでも回す。不一致が出たら座標系か subtype マップが動いている。
             t_env = env_topic[:, 0].astype(np.int64)

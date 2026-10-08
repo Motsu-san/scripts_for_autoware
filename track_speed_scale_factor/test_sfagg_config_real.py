@@ -55,8 +55,19 @@ from sfagg import sections as sfsec  # noqa: E402
 #       計画書 `docs/localization/phase_A/phase_a_observable_promotion_plan.md` §2.5。
 #       この digest より前の passes.csv は `x_hat_regress_arc` 列が無いので、
 #       `REQUIRED_COLUMNS` 側でも弾かれる (二重の歯止め)。
+#   2026-10-07  d9a7c1eb96ae9064...  **Phase C-ex §10 (09-16) で割れていたのに、
+#       期待値の更新が漏れていた分の追認。** `AggregationParams` に `delta_model` を
+#       足した (δ を「端点式」から「v を W で回帰した勾配」に改めた) ので、
+#       `delta_ms` のとき (上の 09-11) とまったく同じ理由で digest が動いている:
+#       値が既定の `regress_slope` のままでも、**キーが増えた時点で**材料が変わる。
+#       差はこの 1 キーだけで、区間の幾何 / 地図 / 重みはどれも動いていない
+#       (`geometry_sha256` / `map_sha256` / `weights_sha256` は 09-08 の値のまま)。
+#       δ の当て方が違う走行を同じ母集団として平均できてはいけないので、
+#       これも**意図された break**。Phase C-ex §10 は 70 本を再処理して
+#       ベースラインを作り直している (`reprocess_delta_model.sh`)。
+#       記録に残っていなかったのは期待値の更新だけで、実データ側は追従済み。
 EXPECTED_FATAL_DIGEST = \
-    "7d6efbad6de21f478dd7bcaeba5f980c700058e4f79063208af5161b21178c2d"
+    "d9a7c1eb96ae9064c30213c3478b44fa1a0b1d8e05df9c309a77d058829e3c1c"
 EXPECTED_GEOMETRY_SHA = \
     "e5065566a5773a5468010c1f9230ae0bb48427dcd9f8dd6a59eea9a4f9f5602d"
 EXPECTED_WEIGHTS_SHA = \

@@ -9,15 +9,27 @@ sections.py / observable.py / Stage 2 の仕事で、ここには置かない。
 `RunData.missing_required()` で呼び出し側に返す (V8③: 必須トピックが欠けた bag は
 クラッシュではなく P2 で理由つき棄却される、という要求のため)。
 
-バックエンドが 2 つある:
+バックエンドが 3 つある:
 
-    cdr : .db3 の CDR blob を sqlite3 + struct で直接デコードする。ROS 不要・高速。
-          `rescore_sf_sections_arc.py` の読み出し部が素形。既定。
-    ros : rosbag2_py + deserialize_message。mcap やストレージ差分への保険で、
-          `--reader ros` / mcap 入力のときだけ使う。ROS の source が要る。
+    cdr  : .db3 の CDR blob を sqlite3 + struct で直接デコードする。ROS 不要・高速。
+           `rescore_sf_sections_arc.py` の読み出し部が素形。.db3 の既定。
+    mcap : .mcap を `mcap` ライブラリで開き、CDR blob を cdr と同じ struct で読む。
+           ROS 不要。.mcap の既定 (生 bag / `pull-filtered-rosbag` の出力)。
+    ros  : rosbag2_py + deserialize_message。ストレージ差分への保険で、
+           `--reader ros` のときだけ使う。ROS の source が要る。
 
-両バックエンドは **同じフィールド名・同じ列順** を返す (`_Decoder.names` を共有)。
-`python3 -m sfagg.bagio <bag> --verify-decoders N` で両者の一致を実測できる。
+3 つとも **同じフィールド名・同じ列順** を返す (`_Decoder.names` を共有)。
+`python3 -m sfagg.bagio <bag> --verify-decoders N` で cdr/mcap と ros の一致を実測できる。
+
+## 生 bag では ndt を再構成する
+
+必須の `ndt` (`initial_to_result_relative_pose`) は車両の生 bag には記録されていない。
+同じ NDT が出す `initial_pose_with_covariance` (補間済みの初期値) と
+`pose_with_covariance` (結果) は記録されていて stamp が 1:1 なので、ノードと同じ
+`inverse_transform_pose(result, initial)` (結果を初期値の座標系で見た相対姿勢。
+ndt_scan_matcher_core.cpp) で作り直す。**記録されていればそちらを使い、
+再構成はしない。** どちらで得たかは `RunData.meta["ndt_source"]` に残る
+(`recorded` / `reconstructed` / `absent`)。Phase D 実施記録 §10.1。
 
 CLI:
     python3 -m sfagg.bagio <bag>[,<bag2>...]              # トピック一覧と要約
@@ -73,6 +85,14 @@ REQUIRED_TOPIC_KEYS: tuple[str, ...] = ("pose", "velocity", "imu", "ndt")
 # V5b (トピックとの 100% 一致確認) と過去 bag の再解析のために読めるようにしてある。
 OPTIONAL_TOPIC_KEYS: tuple[str, ...] = ("debug_info", "environment_id")
 
+# `ndt` が記録されていないときに再構成の材料にする 2 本 (生 bag 用)。
+# `DEFAULT_TOPICS` に入れないのは、入れると replay の走行でも毎回読まれて
+# `topic_map` / `topic_presence` (warn 材料) が既存の 70 本と変わるため。
+NDT_RECON_TOPICS: dict[str, str] = {
+    "ndt_result": "/localization/pose_estimator/pose_with_covariance",
+    "ndt_initial": "/localization/pose_estimator/initial_pose_with_covariance",
+}
+
 # トピックキー -> 期待するメッセージ型。実型が違えば読まずに警告する
 # (remap 名の変化や別トピックの取り違えを黙って通さないため)。
 EXPECTED_TYPES: dict[str, tuple[str, ...]] = {
@@ -80,6 +100,8 @@ EXPECTED_TYPES: dict[str, tuple[str, ...]] = {
     "velocity": ("autoware_vehicle_msgs/msg/VelocityReport",),
     "imu": ("sensor_msgs/msg/Imu",),
     "ndt": ("geometry_msgs/msg/PoseStamped",),
+    "ndt_result": ("geometry_msgs/msg/PoseWithCovarianceStamped",),
+    "ndt_initial": ("geometry_msgs/msg/PoseWithCovarianceStamped",),
     "debug_info": (
         "autoware_internal_debug_msgs/msg/StringStamped",
         "tier4_debug_msgs/msg/StringStamped",
@@ -185,6 +207,19 @@ DECODERS: dict[str, _Decoder] = {
             m.pose.position.x, m.pose.position.y, m.pose.position.z,
             m.pose.orientation.x, m.pose.orientation.y,
             m.pose.orientation.z, m.pose.orientation.w,
+        ),
+    ),
+    "geometry_msgs/msg/PoseWithCovarianceStamped": _Decoder(
+        # pose (7 double) が covariance (36 double) より前にあるので、
+        # 先頭は PoseStamped と同じ読み方で取れる。covariance は使わない。
+        names=("x", "y", "z", "qx", "qy", "qz", "qw"),
+        align=8,
+        has_frame_id=True,
+        from_cdr=lambda b, o: _POSE_7D.unpack_from(b, o),
+        from_msg=lambda m: (
+            m.pose.pose.position.x, m.pose.pose.position.y, m.pose.pose.position.z,
+            m.pose.pose.orientation.x, m.pose.pose.orientation.y,
+            m.pose.pose.orientation.z, m.pose.pose.orientation.w,
         ),
     ),
     "autoware_vehicle_msgs/msg/VelocityReport": _Decoder(
@@ -361,9 +396,43 @@ class RunData:
         """必須 4 本のうち 1 件も読めなかったキー。P2 の棄却理由になる (V8③)。"""
         return [k for k in REQUIRED_TOPIC_KEYS if not self.present(k)]
 
+    def pose_source(self) -> tuple[str, str]:
+        """`(pose_source, 根拠)`。→ `infer_pose_source()`。"""
+        return infer_pose_source(self)
+
     def topic_presence(self) -> dict[str, bool]:
         """`config_fingerprint` に入れる「そのトピックが存在したか」。"""
         return {k: self.present(k) for k in self.channels}
+
+
+# ---------------------------------------------------------------------------
+# pose の出どころ
+# ---------------------------------------------------------------------------
+# Phase D 実施記録 §10.2/§10.3。同じ走行でも生 bag の pose と replay の pose は
+# 80 m 窓の弧長比で sd 0.11% 違う (σ_run の 2.5 倍) ので、**混ぜてはいけない**。
+# `sfagg.config` の fatal 材料に入れてグループを分ける。
+POSE_SOURCE_REPLAY = "replay"
+POSE_SOURCE_VEHICLE_RAW = "vehicle_raw"
+
+
+def infer_pose_source(run: "RunData") -> tuple[str, str]:
+    """`(pose_source, 根拠)`。**推定であって宣言ではない。**
+
+    材料は `ndt_source` 一本 —— 車両の生 bag には `initial_to_result_relative_pose`
+    が無く (記録しているノードが pilot.auto 側の debug 出力なので)、リプレイには
+    ある。手元の 70 本と 07-30 の生 bag ではこれで分かれる。
+
+    **この対応は録り方の現状であって、原理ではない。** リプレイ側で
+    `pose_with_covariance` だけを録れば誤判定する。確信が要る場面では
+    `sf_extract_run.py --pose-source` で明示すること (指定が常に優先される)。
+    """
+    src = run.meta.get("ndt_source")
+    if src == "reconstructed":
+        return POSE_SOURCE_VEHICLE_RAW, (
+            "ndt を再構成した = 生 bag (initial_to_result_relative_pose はリプレイでしか出ない)")
+    if src == "recorded":
+        return POSE_SOURCE_REPLAY, "ndt が記録されている = リプレイで作った bag"
+    return POSE_SOURCE_REPLAY, f"ndt_source={src!r} から決められないので既定"
 
 
 # ---------------------------------------------------------------------------
@@ -572,6 +641,149 @@ def _read_ros(uri: str, storage_id: str, topic: str, msg_type: str, dec: _Decode
 
 
 # ---------------------------------------------------------------------------
+# バックエンド: mcap (`mcap` ライブラリ + struct、ROS 不要)
+# ---------------------------------------------------------------------------
+def _require_mcap():
+    try:
+        from mcap.reader import make_reader  # noqa: PLC0415
+    except ImportError as exc:
+        raise BagError(f"mcap バックエンドには `pip install mcap` が要る ({exc})") from exc
+    return make_reader
+
+
+def _mcap_summary(path: Path):
+    make_reader = _require_mcap()
+    with path.open("rb") as f:
+        summary = make_reader(f).get_summary()
+    if summary is None:
+        raise BagError(f"{path}: mcap の summary が無い (書きかけ / 壊れている)")
+    return summary
+
+
+def _mcap_topics(path: Path) -> dict[str, TopicInfo]:
+    s = _mcap_summary(path)
+    counts = s.statistics.channel_message_counts if s.statistics else {}
+    out: dict[str, TopicInfo] = {}
+    for cid, ch in s.channels.items():
+        sch = s.schemas.get(ch.schema_id)
+        prev = out.get(ch.topic)
+        out[ch.topic] = TopicInfo(ch.topic, sch.name if sch else "",
+                                  int(counts.get(cid, 0)) + (prev.count if prev else 0))
+    return out
+
+
+def _mcap_time_span(path: Path) -> dict:
+    st = _mcap_summary(path).statistics
+    if st is None or not st.message_count:
+        return {}
+    lo, hi = int(st.message_start_time), int(st.message_end_time)
+    return {"start_ns": lo, "end_ns": hi, "duration_s": (hi - lo) * 1e-9}
+
+
+def _read_mcap_file(path: Path, topic: str, dec: _Decoder, limit: Optional[int] = None):
+    """1 ファイル 1 トピックを読む。CDR の読み方は cdr バックエンドと同じ。"""
+    make_reader = _require_mcap()
+    stamps: list[int] = []
+    recvs: list[int] = []
+    vals: list[tuple] = []
+    frame_id = ""
+    header = dec.header
+    from_cdr = dec.from_cdr
+    try:
+        with path.open("rb") as f:
+            for _, _, msg in make_reader(f).iter_messages(topics=[topic],
+                                                          log_time_order=True):
+                t_ns, fid, off = header(msg.data)
+                if fid and not frame_id:
+                    frame_id = fid
+                stamps.append(t_ns)
+                recvs.append(int(msg.log_time))
+                vals.append(from_cdr(msg.data, off))
+                if limit is not None and len(vals) >= limit:
+                    break
+    except (struct.error, IndexError) as exc:
+        raise BagError(f"{path}: {topic} の CDR デコードに失敗 ({exc})") from exc
+    if not vals:
+        return None
+    return (
+        np.fromiter(stamps, np.int64, len(stamps)),
+        np.fromiter(recvs, np.int64, len(recvs)),
+        np.array(vals, dtype=dec.dtype).reshape(len(vals), len(dec.names)),
+        frame_id,
+    )
+
+
+# ---------------------------------------------------------------------------
+# ndt の再構成 (生 bag 用)
+# ---------------------------------------------------------------------------
+def _quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """(N,4) xyzw 同士の積 a*b。"""
+    ax, ay, az, aw = a.T
+    bx, by, bz, bw = b.T
+    return np.stack([
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ], axis=1)
+
+
+def _quat_rotate_inv(q: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """(N,4) xyzw の回転の逆 R(q)^T を (N,3) に掛ける。q は正規化してから使う。"""
+    q = q / np.linalg.norm(q, axis=1, keepdims=True)
+    qc = q * np.array([-1.0, -1.0, -1.0, 1.0])
+    vq = np.concatenate([v, np.zeros((len(v), 1))], axis=1)
+    return _quat_mul(_quat_mul(qc, vq), q)[:, :3]
+
+
+def relative_pose(result: np.ndarray, initial: np.ndarray) -> np.ndarray:
+    """`inverse_transform_pose(result, initial)` (autoware_utils) と同じ計算。
+
+    入出力は (N,7) の x,y,z,qx,qy,qz,qw。結果の姿勢を初期値の座標系で表す:
+    位置 R(q_i)^T (p_r - p_i)、回転 q_i^{-1} q_r。x が進行方向、y が横方向の補正量。
+    """
+    qi = initial[:, 3:7] / np.linalg.norm(initial[:, 3:7], axis=1, keepdims=True)
+    qr = result[:, 3:7] / np.linalg.norm(result[:, 3:7], axis=1, keepdims=True)
+    pos = _quat_rotate_inv(qi, result[:, :3] - initial[:, :3])
+    rot = _quat_mul(qi * np.array([-1.0, -1.0, -1.0, 1.0]), qr)
+    return np.concatenate([pos, rot], axis=1)
+
+
+def reconstruct_ndt(result: Channel, initial: Channel, key: str = "ndt",
+                    topic: str = "") -> tuple[Channel, dict]:
+    """`pose_with_covariance` と `initial_pose_with_covariance` から ndt を作る。
+
+    2 本は stamp が 1:1 (同じ align ステップの出力)。**stamp が完全一致した組だけ**を
+    使い、合わなかった件数は情報として返す (補間はしない — 補間すると
+    ノードが出したことのない値が入る)。
+    """
+    _, ir, ii = np.intersect1d(result.t_ns, initial.t_ns, assume_unique=False,
+                               return_indices=True)
+    cols = ("x", "y", "z", "qx", "qy", "qz", "qw")
+    r = np.stack([result[c][ir] for c in cols], axis=1)
+    i = np.stack([initial[c][ii] for c in cols], axis=1)
+    rel = relative_pose(r, i) if len(ir) else np.empty((0, 7))
+    ch = Channel(
+        key=key,
+        topic=topic or result.topic,
+        msg_type="geometry_msgs/msg/PoseStamped",
+        t_ns=result.t_ns[ir],
+        t_recv_ns=result.t_recv_ns[ir],
+        fields={c: rel[:, k] for k, c in enumerate(cols)},
+        frame_id=result.frame_id,
+    )
+    info = {
+        "ndt_source": "reconstructed",
+        "ndt_reconstruction": {
+            "result_topic": result.topic, "initial_topic": initial.topic,
+            "n_result": len(result), "n_initial": len(initial), "n_matched": int(len(ir)),
+            "method": "inverse_transform_pose(result, initial), stamp 完全一致の組のみ",
+        },
+    }
+    return ch, info
+
+
+# ---------------------------------------------------------------------------
 # RunBag — 1 走行 (1 個以上の bag ファイル)
 # ---------------------------------------------------------------------------
 def _merge(parts: list[tuple], key: str, topic: str, msg_type: str,
@@ -607,7 +819,7 @@ class RunBag:
 
     paths: list[Path]
     storage_id: str
-    reader: str                      # "cdr" | "ros"
+    reader: str                      # "cdr" | "mcap" | "ros"
     _topics: Optional[dict[str, TopicInfo]] = None
 
     # -- 情報 ------------------------------------------------------------
@@ -617,6 +829,8 @@ class RunBag:
             for path in self.paths:
                 if self.reader == "cdr":
                     per_file = _sqlite_topics(path)
+                elif self.reader == "mcap":
+                    per_file = _mcap_topics(path)
                 else:
                     uri, _ = _ros_uri(path)
                     per_file = _ros_topics(uri, self.storage_id)
@@ -650,6 +864,8 @@ class RunBag:
         for path in self.paths:
             if self.reader == "cdr":
                 got = _read_cdr_file(path, topic, dec, limit=limit)
+            elif self.reader == "mcap":
+                got = _read_mcap_file(path, topic, dec, limit=limit)
             else:
                 uri, whole = _ros_uri(path)
                 got = _read_ros(uri, self.storage_id, topic, info.msg_type, dec, limit)
@@ -700,13 +916,46 @@ class RunBag:
                     + ("（必須）" if key in REQUIRED_TOPIC_KEYS else "（任意）")
                 )
             channels[key] = ch
+        meta = self.describe(sha256=False)
+        if "ndt" in keys:
+            meta["ndt_source"] = "recorded" if channels["ndt"] else "absent"
+            if not channels["ndt"]:
+                self._reconstruct_ndt(channels, topic_map, meta, warnings)
         return RunData(
             run_id=run_id or default_run_id(self.paths),
             channels=channels,
             topic_map={k: topic_map[k] for k in keys},
-            meta=self.describe(sha256=False),
+            meta=meta,
             warnings=warnings,
         )
+
+    def _reconstruct_ndt(self, channels: dict, topic_map: dict, meta: dict,
+                         warnings: list[str]) -> None:
+        """`ndt` が無いとき、生 bag の 2 本から作り直す (無ければ何もしない)。"""
+        recon_map = {k: topic_map.get(k, v) for k, v in NDT_RECON_TOPICS.items()}
+        available = self.topics()
+        parts: dict[str, Channel] = {}
+        for key, topic in recon_map.items():
+            info = available.get(topic)
+            if info is None or info.msg_type not in EXPECTED_TYPES[key]:
+                return
+            parts[key] = self.read(topic, key=key)
+            if not parts[key]:
+                return
+        ch, info = reconstruct_ndt(parts["ndt_result"], parts["ndt_initial"],
+                                   topic=topic_map["ndt"])
+        if not ch:
+            warnings.append("ndt: 再構成の 2 本で stamp が 1 件も一致しない。再構成しない")
+            return
+        channels["ndt"] = ch
+        meta.update(info)
+        # 「無い」という警告は再構成で解消したので、理由つきに差し替える。
+        warnings[:] = [w for w in warnings if not w.startswith("ndt: ")]
+        r = info["ndt_reconstruction"]
+        warnings.append(
+            f"ndt: {topic_map['ndt']} が無いので {r['result_topic']} と "
+            f"{r['initial_topic']} から再構成した (一致 {r['n_matched']:,} / "
+            f"結果 {r['n_result']:,} / 初期値 {r['n_initial']:,})")
 
     # -- meta.json 用 ----------------------------------------------------
     def describe(self, sha256: bool = True) -> dict:
@@ -721,6 +970,8 @@ class RunBag:
                 entry["sha256"] = file_sha256(path)
             if self.reader == "cdr":
                 entry.update(_sqlite_time_span(path))
+            elif self.reader == "mcap":
+                entry.update(_mcap_time_span(path))
             bags.append(entry)
         starts = [b["start_ns"] for b in bags if b.get("start_ns")]
         ends = [b["end_ns"] for b in bags if b.get("end_ns")]
@@ -767,7 +1018,7 @@ def open_run(bag: Sequence[str] | str, storage_id: str = "",
              reader: str = "auto") -> RunBag:
     """`--bag` の指定から RunBag を作る。
 
-    reader="auto" は .db3 のみなら cdr、mcap が混ざれば ros。
+    reader="auto" は .db3 なら cdr、.mcap なら mcap (`mcap` ライブラリが無ければ ros)。
     """
     paths = resolve_bag_paths(bag)
     suffixes = {p.suffix for p in paths}
@@ -776,11 +1027,22 @@ def open_run(bag: Sequence[str] | str, storage_id: str = "",
             raise BagError(f"ストレージ形式が混在している: {sorted(suffixes)}")
         storage_id = _STORAGE_SUFFIX[next(iter(suffixes))]
     if reader == "auto":
-        reader = "cdr" if storage_id == "sqlite3" else "ros"
-    if reader not in ("cdr", "ros"):
+        if storage_id == "sqlite3":
+            reader = "cdr"
+        else:
+            try:
+                _require_mcap()
+                reader = "mcap"
+            except BagError:
+                reader = "ros"
+    if reader not in ("cdr", "mcap", "ros"):
         raise BagError(f"未知の reader: {reader}")
     if reader == "cdr" and storage_id != "sqlite3":
         raise BagError(f"cdr バックエンドは sqlite3 専用 (storage_id={storage_id})")
+    if reader == "mcap":
+        if storage_id != "mcap":
+            raise BagError(f"mcap バックエンドは mcap 専用 (storage_id={storage_id})")
+        _require_mcap()
     if reader == "ros":
         _require_ros()
     return RunBag(paths=paths, storage_id=storage_id, reader=reader)
@@ -794,7 +1056,7 @@ def add_topic_arguments(parser: argparse.ArgumentParser) -> None:
             help=f"{key} のトピック名 (既定: {default})",
         )
     parser.add_argument("--storage-id", default="", help="sqlite3 / mcap (既定: 拡張子から判定)")
-    parser.add_argument("--reader", default="auto", choices=("auto", "cdr", "ros"),
+    parser.add_argument("--reader", default="auto", choices=("auto", "cdr", "mcap", "ros"),
                         help="読み出しバックエンド (既定: auto)")
 
 
@@ -847,12 +1109,13 @@ def _cmd_summary(bag: RunBag, topic_map: dict[str, str], run_id: str) -> int:
 
 
 def _cmd_verify(bag: RunBag, topic_map: dict[str, str], n: int) -> int:
-    """cdr と ros のデコード結果が完全一致することを確認する。"""
+    """cdr (mcap なら mcap) と ros のデコード結果が完全一致することを確認する。"""
     _require_ros()
-    cdr_bag = RunBag(paths=bag.paths, storage_id=bag.storage_id, reader="cdr")
+    cdr_bag = RunBag(paths=bag.paths, storage_id=bag.storage_id,
+                     reader="cdr" if bag.storage_id == "sqlite3" else "mcap")
     ros_bag = RunBag(paths=bag.paths, storage_id=bag.storage_id, reader="ros")
     ng = 0
-    for key, topic in topic_map.items():
+    for key, topic in {**topic_map, **NDT_RECON_TOPICS}.items():
         if not cdr_bag.has(topic):
             print(f"{key:<15} skip (トピック無し)")
             continue

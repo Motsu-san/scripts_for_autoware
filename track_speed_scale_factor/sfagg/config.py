@@ -26,7 +26,7 @@ hash を出し、`config_fingerprint` は fatal バケツだけ**にした。
 ### fatal に入れたもの
 
 `sections_geometry_sha256` / `map_sha256` / `weights_sha256` / `section_ids` /
-`total_length_m` / `aggregation` (15 キー全部) / `environment`。
+`total_length_m` / `aggregation` (15 キー全部) / `environment` / `pose_source`。
 
 - **設計の `sections_sha256` (ファイル全体の hash) は fatal から外し、`warn` に置いた。**
   代わりに `sections_geometry_sha256` を fatal にしている。実装 #2 の残件 3 の
@@ -42,6 +42,13 @@ hash を出し、`config_fingerprint` は fatal バケツだけ**にした。
 - `environment` は sections.yaml の `meta.environment` を `EnvParam.as_meta()` で
   正規化してから入れる。yaml に書いていない任意キーが既定で埋まるので、
   「書いた/書いていない」で digest が動かない。
+- **`pose_source` は既定値 (`"replay"`) のときキーごと省く** (`fatal_materials()`)。
+  Phase D 実施記録 §10.2 の実測 —— 同じ走行の生 bag pose と replay pose は
+  80 m 窓の弧長比で sd 0.11% 違う (σ_run 0.044% の 2.5 倍) ので**混ぜてはいけない**。
+  §10.3 の「fingerprint は pose の出どころを見ていない」穴がこれで塞がる。
+  既定値でキーを省くのは、**既にある 70 本の run.json の digest を動かさない**ため
+  (材料に `"pose_source": "replay"` を足すと、同じ物理条件の走行なのに digest が
+  変わり、Phase B/C/D のベースラインが全部割れて取り直しになる)。
 
 ### fatal に**入れなかった**もの
 
@@ -196,7 +203,12 @@ def file_sha256(path, chunk: int = 8 << 20) -> str:
 # キー順は表示とレビューのため。digest は canonical_json がソートするので順不同。
 FATAL_KEYS: tuple[str, ...] = (
     "sections_geometry_sha256", "map_sha256", "weights_sha256",
-    "section_ids", "total_length_m", "aggregation", "environment")
+    "section_ids", "total_length_m", "aggregation", "environment", "pose_source")
+
+# pose の出どころ。`POSE_SOURCE_DEFAULT` のときだけ fatal 材料からキーごと省く
+# (上の docstring 「fatal に入れたもの」の最後の項)。
+POSE_SOURCE_DEFAULT = "replay"        # 手元のリプレイが出した NDT pose (Phase A-D)
+POSE_SOURCE_VEHICLE_RAW = "vehicle_raw"   # 車両が録った生 bag の本番 NDT pose
 
 WARN_KEYS: tuple[str, ...] = (
     "sections_file_sha256", "observable_params", "path_qc_params",
@@ -459,15 +471,20 @@ def verify_payload(block: Mapping) -> list[Issue]:
 # fatal バケツ
 # ---------------------------------------------------------------------------
 def fatal_materials(ss: sfsec.SectionSet,
-                    params: Optional[sfsec.AggregationParams] = None) -> dict:
-    """sections.yaml と集計条件だけから作る。**Stage 1 / Stage 2 の両方で同じ値**。
+                    params: Optional[sfsec.AggregationParams] = None,
+                    pose_source: Optional[str] = None) -> dict:
+    """sections.yaml と集計条件 (と pose の出どころ) から作る。
 
-    ここが両段で一致することが、`config_fingerprint` をグループ分けの鍵として
-    使える前提そのもの。bag も trace も見ていないので、Stage 2 が `--no-meta` でも
-    Stage 1 と同じ digest を出せる。
+    **Stage 1 / Stage 2 の両方で同じ値**であることが、`config_fingerprint` を
+    グループ分けの鍵として使える前提そのもの。sections 由来の材料は bag も trace も
+    見ていないので、Stage 2 が `--no-meta` でも Stage 1 と同じ digest を出せる。
+
+    `pose_source` だけは bag を読まないと分からない唯一の材料なので、Stage 2 は
+    Stage 1 の記録から引き継ぐ (`build_stage2()`)。**既定値 `"replay"` / `None` の
+    ときはキーごと省く** —— 既存 70 本の run.json の digest を動かさないため。
     """
     p = params or ss.aggregation
-    return {
+    out = {
         "sections_geometry_sha256": ss.geometry_sha256,
         "map_sha256": ss.meta.get("map_sha256"),
         "weights_sha256": ss.weights_sha256,
@@ -478,6 +495,9 @@ def fatal_materials(ss: sfsec.SectionSet,
                         for k in sorted(sfsec.AggregationParams.__dataclass_fields__)},
         "environment": sfenv.EnvParam.from_sections_meta(ss.meta).as_meta(),
     }
+    if pose_source and pose_source != POSE_SOURCE_DEFAULT:
+        out["pose_source"] = str(pose_source)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -804,13 +824,17 @@ def build_stage1(ss: sfsec.SectionSet,
                  map_sha256: Optional[str] = None,
                  env_param=None, node_param=None, vehicle_param=None,
                  global_sf_key: str = DEFAULT_GLOBAL_SF_KEY,
+                 pose_source: Optional[str] = None,
                  ) -> ConfigFingerprint:
     """Stage 1 の fingerprint。`meta` は書きかけの meta.json (warn 材料の出所)。
 
     実機側の 3 つの yaml は任意。渡さなければ突合が warn として残るだけで、
     fatal バケツ (= digest) は動かない。
+
+    `pose_source` は bag を読んだ Stage 1 だけが知っている材料で、**ここでしか
+    fatal バケツに入らない** (Stage 2 は Stage 1 の記録を引き継ぐ)。
     """
-    fatal = fatal_materials(ss, params)
+    fatal = fatal_materials(ss, params, pose_source=pose_source)
     warn = warn_materials(meta, ss=ss)
     m = dict(meta or {})
     issues: list[Issue] = []
@@ -873,9 +897,16 @@ def build_stage2(ss: sfsec.SectionSet,
     fatal バケツは **自分で再計算する** (sections.yaml + 使った閾値から作れる)。
     warn / baseline は bag しか知らない材料なので **Stage 1 の記録を引き継ぐ**。
     `--no-meta` なら両方 `None` になり、その旨が warn issue に残る。
+
+    **`pose_source` だけは fatal なのに再計算できない** (bag を読まないと分からない)
+    ので、Stage 1 の fatal バケツから引き継ぐ。`--no-meta` では引き継げず、既定の
+    `"replay"` 扱い (= キー無し) になる —— 生 bag の走行を `--no-meta` で judge し直すと
+    digest が replay 側に化けるので、その場合は warn issue を残す。
     """
-    fatal = fatal_materials(ss, params)
     stage1 = from_payload((meta or {}).get("config"))
+    fatal = fatal_materials(
+        ss, params,
+        pose_source=(stage1.fatal.get("pose_source") if stage1 else None))
     if stage1 is not None:
         warn = dict(stage1.warn)
     elif meta is not None:
@@ -895,6 +926,13 @@ def build_stage2(ss: sfsec.SectionSet,
     issues: list[Issue] = [Issue(i.severity, i.code, f"(Stage 1) {i.message}")
                            for i in (stage1.issues if stage1 else ())]
     issues.extend(verify_stage_consistency(fatal, meta))
+    if meta is None:
+        issues.append(_warn(
+            "pose_source_unknown",
+            "Stage 1 の meta.json が無いので pose の出どころを引き継げず、"
+            f"既定の {POSE_SOURCE_DEFAULT!r} として digest を作った。"
+            "生 bag の走行なら config_fingerprint が Stage 1 と食い違う "
+            "(--no-meta で judge し直さないこと)"))
     # sections.yaml だけで分かる破れは Stage 2 でも見る。ただし `map_not_verified`
     # は落とす — **Stage 2 は設計上 bag も地図も見ない層**なので、毎走行出しても
     # 打つ手が無い (実地図との突合は Stage 1 の責務で、そちらに記録が残る)。
