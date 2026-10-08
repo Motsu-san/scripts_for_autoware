@@ -1,1341 +1,182 @@
 # track_speed_scale_factor
 
-運行後の走行ログから、**地図上に固定した区間**で車速スケールファクタ（SF）を測り、基準値との差を統計的に判定して、必要なら設定ファイルの書き換えを提案・適用し、判断を台帳に残すオフラインのパイプライン。区間の固定（Stage A/B）→ 走行ごとの観測量（Stage 1/2、`sfagg`）→ 判定・提案・適用（Stage 3、`sf_decide.py`）からなる。設計は [`オフライン車速SF測定ツール_概要設計書`](../docs/localization/design/オフライン車速SF測定ツール_概要設計書.md) を参照。
+運行後の走行ログから、**地図上に固定した区間**で車速スケールファクタ（SF）を測り、基準値との差を
+統計的に判定して、必要なら設定ファイルの書き換えを提案・適用し、判断を台帳に残すオフラインの
+パイプライン。
 
-SF の場所依存性を XY 地図上で可視化・定量化する元のツール（`plot_speed_scale_factor_map.py`。ICC・置換検定・L_corr）は [`../analyze_speed_scale_place_dependency/`](../analyze_speed_scale_place_dependency/README.md) に分けた（2026-10-07。旧フォルダ名 `speed_scale_place_dependency/`）。下の Stage B（旧・セル採点）が入力に取る `sf_map.csv` はそちらの出力。
+```
+区間の固定        走行ごとの観測量        判定・提案・適用
+Stage A / B   →   Stage 1 / 2 (sfagg)  →  Stage 3 (sf_decide.py) + 台帳
+地図と実走で      bag → passes.csv →      基準値との差 Δ を検定し、
+区間を決めて      run.json (x̂_run)       提案 patch を出して台帳に残す
+以後動かさない
+```
+
+**測れるのは「SF が変わったか」であって「SF はいくつか」ではない。** 窓の端点に乗る場所固定の
+オフセットが x̂ に直接入るので絶対値は言えないが、区間と窓を凍結している限り差分では完全に
+相殺する。この性質がツール全体の設計を決めている（[設計書 §2.2](../docs/localization/design/技術レビュー用設計書_2_設計の骨格.md)）。
+
+SF の場所依存性を XY 地図上で可視化・定量化する元のツール（ICC・置換検定・L_corr）は
+[`../analyze_speed_scale_place_dependency/`](../analyze_speed_scale_place_dependency/README.md)
+に分けた（2026-10-07。旧フォルダ名 `speed_scale_place_dependency/`）。
+
+## 前提
+
+- **本ディレクトリを cwd にして**走らせる（出力パスがここからの相対）
+- Python 3。`numpy` / `pyyaml` が要る。bag の読み出しは `sfagg/bagio.py` で完結していて **ROS は要らない**
+  （`.db3` は CDR を直接、`.mcap` は `mcap` ライブラリで読む）。例外は `phase_c_ndt_lat_stratify.py`
+  だけで、これは `/diagnostics` を読むので `rosbag2_py` と `diagnostic_msgs` が要る
+- Stage 1 には **`--map`（lanelet2 地図）と `--vehicle-param`（車載の
+  `vehicle_velocity_converter.param.yaml`）が必須**。落とすと壊れていない走行が `env_all_zero` で
+  棄却されたり、適用中の SF が記録されず $G_{old}$ を台帳から復元できなくなる
+
+## 使い方
+
+**1 回の判定を通す手順・毎回守ること・`policy.yaml`・台帳・検証・キャンペーンの回し方は
+[OPERATIONS.md](OPERATIONS.md)** にある。最短の形はこう:
+
+```bash
+M=~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
+S=results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml
+
+python3 sf_extract_run.py --bag <bag> --sections $S --map $M \
+    --vehicle-param <車載の vehicle_velocity_converter.param.yaml> \
+    -o results/runs/runs_sw53_pb --run-id <MMDD_hhmmss>        # Stage 1: bag -> passes.csv
+python3 sf_aggregate_run.py --passes results/runs/runs_sw53_pb/<id>.passes.csv \
+    --sections $S -o results/runs/runs_sw53_pb                 # Stage 2: passes.csv -> run.json
+python3 sf_decide.py --policy policy_odaiba_shinagawa.yaml \
+    --ledger results/ledger/sf_ledger.csv --report results/reports/   # Stage 3: 判定（dry-run）
+```
+
+**各スクリプトのオプションは `--help` に出る。** 設計の意図と「なぜこの形か」は各ファイル冒頭の
+docstring にある（`rescore_sf_sections_arc.py` なら 151 行、`extract_sf_measurement_sections.py` なら
+84 行）。この README には**一覧と、壊れる操作と、制限**だけを置く。
 
 ## ディレクトリ構成（2026-10-07 整理）
 
-スクリプト・`sfagg/`・テスト・設定の雛形（`policy_odaiba_shinagawa.yaml`・`campaign_example.yaml`）は直下、計測・解析の出力は `results/` に置く。スクリプトは従来どおり**本ディレクトリを cwd にして**走らせる。
-
-| 置き場 | 中身 | 旧パス |
-|---|---|---|
-| `results/sections/` | 区間選定の成果物（`sf_measurement_sections*.yaml`・`candidates_*`・`passes_*.csv`・`route_cells_*.csv`・`phase_c_latscan_sections_ne.yaml`） | 直下 |
-| `results/baseline/` | `baseline_{sw,ne}.json` | 直下 |
-| `results/runs/` | 走行ごとの出力 `runs_*`（S1/S2）。旧 `runs/`（09-02 の 2 本）は `runs_0902/` | 直下の `runs*/` |
-| `results/analysis/phase_b/`, `phase_c/` | σ_run 評価 JSON・路面判定・NDT 層別・`route_2026*.txt` など Phase B/C の解析出力 | 直下の `phase_{b,c}_*.json/csv` |
-| `results/analysis/window_sens/`, `delta_id/` | 窓感度・δ 同定のログ | 直下 |
-| `results/ledger/`, `results/reports/` | Stage 3 の台帳・判定ログとレポート | 直下 |
-| `results/_backup/` | 再処理前の退避（`*.bak-*`。ファイル・`runs_*` とも） | 直下 |
-| `results/weather/` | `fetch_jma_weather.py` が落とす気象 CSV（取得日ごと） | — |
-| `results/campaigns/<name>/` | キャンペーンの作業ディレクトリ。**自己完結**（区間・ベースライン・走行・台帳・レポート・`policy.yaml`・`state.json`・`issues.jsonl` を内包し、上の `results/` 直下には触らない） | — |
-
-`results/runs/`・`results/_backup/runs_*/`・`results/analysis/{window_sens,delta_id}/`・`results/campaigns/`・`results/weather/` は git 管理外。`docs/localization/` のパスとコマンドは新しい置き場に更新済みだが、本文中の識別子としてのファイル名（例「`runs_ne53_pb` の 31 本」）は整理前の書き方のままなので、上の表で読み替えること。
-
----
-
-# 測定区間の固定 — `extract_sf_measurement_sections.py` / `score_sf_measurement_sections.py`
-
-## なぜ必要か
-
-走行ごとに集計に使うセル集合が食い違うだけで、同じルートを走っても比の平均値がずれる
-（**カバレッジバイアス**）。$\varepsilon_{map}$ は日をまたいで一定なので同じ区間集合で比べれば
-厳密に消えるが、集合が変われば消えない。**統計ノイズではなくサンプリング設計の欠陥**なので、
-走行数 $N$ を増やしても $1/\sqrt{N}$ では落ちない。対処は「毎回まったく同じ区間だけを使う」の一点。
-
-**2 段構えにしてある。** 地図で落とせるのは幾何と規制だけで、比を最もよく説明するのは
-`ndt_long_signed`（NDT 縦補正の符号つき平均、corr +0.52）＝地図歪みの代理指標であり、
-LL2 の属性には情報が一切ない。だから最後は実走ログで採点する。
-
-> 捨てた案と決め手の導出は
-> [技術レビュー用設計書 §2.2](../docs/localization/design/技術レビュー用設計書_2_設計の骨格.md)。
-
-## Stage A — LL2 のみで判定する必要条件
-
-```bash
-# 候補の抽出（ルート限定はしない。下記参照）
-python3 extract_sf_measurement_sections.py <lanelet2_map.osm> -o candidates.yaml
-
-# 閾値スイープ表（長さとばらつきの交換関係を見て閾値を決める）
-python3 extract_sf_measurement_sections.py <map.osm> --sweep
-
-# 座標系と勾配計算の検算。**新しい地図では必ず回す**
-#   x, y, pitch を持つセル CSV を渡す。bag から作るには sf_route_cells.py
-python3 sf_route_cells.py --bag <bag1> --bag <bag2> ... -o route_cells.csv
-python3 extract_sf_measurement_sections.py <map.osm> --validate route_cells.csv
-```
-
-> **ルート限定（旧 `--route-from-cells` / `--route-radius`）は 2026-09-08 に廃止した。**
-> 「実際に走った道だけ残す」のは Stage B の仕事（B1 と `coverage >= 0.98`）で、そちらは
-> 実走行の pose から判定するので厳密。実測すると最終的な区間集合は**幾何ハッシュまで一致**し、
-> ルート限定には害しか無かった（加重SE 0.0072% → 0.0056%）。害は 2 つ: ①マスクは A9 の**前**に
-> AND されるので**区間を途中で切る** ②`sf_map.csv` は「ルートの地図」ではなく「SF の地図」で、
-> ノードが推定を試みなかった場所がまるごと欠ける（v≥6 m/s で走った経路の 32.7% が 15 m 超の欠け）。
-> 詳細は `extract_sf_measurement_sections.py` 冒頭。
-
-| # | 指標 | 既定 | 根拠 |
-|---|------|------|------|
-| A1 | `subtype == road` | — | 歩道・横断歩道・路肩を除外 |
-| A2 | \|縦断勾配\| ≤ 0.5 % | `--max-grade 0.005` | 地図 `ele` が実測 pitch を corr −0.83 で予測する。\|grade\|>2 % のセルは SF ばらつき 0.68 %、<0.5 % では 0.375 % |
-| A3 | 曲率半径 ≥ 500 m | `--min-radius 500` | ノードの \|w_z\| ≤ 0.0105 rad/s ゲートは 10 m/s で R ≥ 950 m 相当。ゲートで落ちない幾何を選ぶ意味 |
-| A4 | 停止を強いる地物から ≥ 30 m | `--min-clearance 30` | 下記参照 |
-| A5 | 単路（`turn_direction` 無し・`intersection_area` 無し・分岐合流なし） | — | `turn_direction` 付きで `intersection_area` 無しが 351 本あるので**両方見る** |
-| A6 | `degenerate_area` の外かつ ≥ 50 m | `--min-deg-clearance 50` | ノードは `allowed_environment_ids` でここを弾くので、地図上は良い直線でもサンプルが 1 個も取れない |
-| A7 | `speed_limit` ≥ 40 km/h | `--min-speed-limit 40` | ノードの `min_speed: 6.0 m/s` (21.6 km/h) を安定して上回る |
-| A8 | 並行する隣接車線を**等価クラスとして宣言**する | `--parallel-max-lat 5.0` / `--parallel-min-overlap 0.10` / `--parallel-max-dheading 15` | **実装済**（2026-09-09）。「弾く」ではなく「宣言する」。Stage A は pose を持たないのでどの車線を走るか知らない。代表の選択は Stage B の **B8b**（`abs(lat_off_med_m) <= 1.75`）に委ねる。下記参照 |
-| A9 | 連続長 ≥ 100 m | `--min-length 100` | 下記参照 |
-| A10 | 進行方向ごとに別区間、逆方向の対を検出 | — | 同一場所の往復で SF が 0.13〜0.17 % 違う（corr(ΔSF, Δpitch) = −0.49 で勾配起因）。双方向で平均すると相殺できる |
-
-### A4 と A9 の読み方（混同しやすい 4 点）
-
-導出・実測表・比較した案の定量比較は
-[技術レビュー用設計書 §2.2.4](../docs/localization/design/技術レビュー用設計書_2_設計の骨格.md) と
-[区間抽出の設計](../docs/localization/sigma_run/speed_scale_estimator_measurement_section_extraction.md)、
-一次資料は [σ_run 実施記録](../docs/localization/sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md)
-§12.2 / §13.4 / §14.9 / §14.10 にある。ここには**閾値をいじる前に知っておくべきこと**だけを置く。
-
-1. **A4 の対象地物は `stop_line` / `traffic_light` / `crosswalk_polygon` の 3 種だけ。増やしてはいけない。**
-   `intersection_area` は A5 でトポロジーとして既に落ちていて二重だし、ポリゴン境界までの距離は
-   「減速する場所」と対応しない。足すと長さだけ削れて走行間Δ は改善しない（1,855 m → 1,145 m で
-   中央値 0.0555% → 0.0550%）。**地物を足すときは必ずこの比較表を作り直すこと。**
-2. **A4 は向きを持たない。** 最近傍の停止地物までのユークリッド距離なので、停止地物の前後
-   ±`min_clearance` を一律に落とす。減速距離（40 m）と加速回復距離（43.5 / 42.5 m）はほぼ同じなので、
-   **2 個のパラメータに分ける必要はない。** 停止地物の間隔 $G$ に対して $G \ge 2A_4 + A_9$ なので、
-   **A4 を 1 m 上げると使える長さは 2 m 減る。**
-3. **A4 = 30 m は飽和ではない（地図依存）。** odaiba_rinkai では 30 m で飽和したが、odaiba_shinagawa
-   の SW では 30 m だと Stage B の採用が **0 区間**で、53 m にして初めて 2 区間 195 m が取れた。
-   A4 は停止線までを測るのに**車両は停止線の 8.4 m 手前で止まる**ため。現在の推奨は **A4 = 53 m**。
-4. **A9 は統計的な下限であって加速距離ではない。** 加速距離を見ているのは A4（上の 2）。
-   「これ以上短いと端の揺らぎで区間平均が動く」という一方向の下限なので、**A4 と値を揃える
-   幾何的な理由は無い**（揃えるのは構わないが、根拠は別物として書くこと）。
-
-**ガードバンドは置かない。** 端を切り落としても境界が移動するだけで端の揺らぎは消えない。効くのは
-区間を長くすることだけで、A9 を外すと長さは 1.9 倍取れるがセル間ばらつきは 0.20% → 0.39% に戻る。
-**長さは周回数で稼ぎ、区間長は削らないこと。**
-
-> **A9 の根拠式 $2\sigma/n = 5.57/L$ は旧観測量（セル平均）のもので、新観測量には当てはまらない。**
-> 新観測量は窓の両端を内挿するのでティック位相の揺らぎが入らない。実測は式の 0.43〜1.44 倍に散り、
-> **同一車線の入れ子窓で走行間Δ が $L$ に対して単調ですらない**（135 m → 0.0288% / 100 m → 0.0639% /
-> 80 m → 0.0303%）。**窓をどこに置くかが長さより効く。新観測量での A9 の再導出は宿題。**（§14.10）
-
-### 実装メモ — lanelet2 の python バインディングは使わない
-
-MGRSProjector が入っておらず local frame の座標が出せない。`lanelet2.io.load` は例外を投げるので
-`loadRobust` が必須で、未サポートの `road_marking` regulatory element 74 個とそれを参照する lanelet が
-連鎖脱落する（527 エラー）。
-
-node の `local_x` / `local_y` / `ele` タグを直接読めば PCD・`sf_map.csv` と同じ座標系になる
-（この地図は全 84,254 node に欠損なく入っている）。センターラインは明示 `centerline` role が
-3 本しか無いので left/right 境界の平均から自前生成する。後続/先行は境界 way の端点ノード共有で
-決めるので RoutingGraph は不要。
-
-## Stage B — 実走ログで採点する
-
-```bash
-python3 score_sf_measurement_sections.py sections.yaml sf_map.csv -o scored.yaml --coverage-bias
-```
-
-| # | 指標 | 既定閾値 | 意味 |
-|---|------|---------|------|
-| B1 | カバレッジ完全性 | ≥ 0.8（全走行で） | 全走行で採択サンプルが取れた弧長の割合。**最重要**（カバレッジバイアスの発生源そのもの） |
-| B2 | `accept_rate` | ≥ 0.90 | 採択率。走行間再現性と corr −0.27 |
-| B3 | \|`a_long`\| p90 | ≤ 0.2 m/s² | A4 が実際に効いているかの確認 |
-| B4 | `ndt_long_signed` の**偏差** | ≤ 0.03 m | 地図歪みの代理 |
-| B5 | 走行間再現性 \|ΔSF\| | 昇順に採用 | 最終的な良し悪しの直接指標 |
-| B6 | 1 パスあたりサンプル数 | ≥ 30 | 区間長 100 m 相当 |
-
-**B4 は絶対値ではなくルート全体の平均からの偏差で見る。** `ndt_long_signed` はルート全体で −0.024 m 程度の共通オフセットを持っており（センサ構成・NDT 設定に由来）、絶対値でゲートすると場所ごとの歪みではなくその共通オフセットを弾いてしまう（実際、絶対値ゲートだと 12 区間中 7 区間が B4 で落ちる）。
-
-**`ndt_long_signed` の解釈には注意**: `v_pose` は NDT pose 差分から作られるので、比と機械的に結合している可能性がある。「NDT 残差の大きい場所を避ける」という**選定基準としては使えるが、因果の主張には使えない**。
-
-## お台場・臨海副都心での実行結果
-
-走行 2 本での実測。地図全域 Stage A 51 区間 / 8,045 m → **Stage B 通過 9 区間 / 1,335 m**。
-カバレッジ一致率（Jaccard）0.62 → **0.92**、カバレッジ由来項 0.0178% → **0.0058%**、
-目標 0.02% に必要なパス数 4.1 回。
-
-**A10（双方向平均による勾配項の相殺）は現状ほとんど機能しない。** 双方向の対が揃ったのは
-9 区間中 1 組だけ。勾配起因の方向差（0.13〜0.17%）を相殺したいなら、**測定走行の計画側で
-往復を揃える**必要がある。
-
-### 判明したこと 2 件
-
-1. **既存の手作業区間 `segment_lengths.csv`（13 区間 / 410 m）は全て `degenerate_area`（トンネル）
-   の内部。** トンネル出口誤差の調査用に切られた区間であって、地上区間の SF 測定用ではない
-   （ノードが `allowed_environment_ids: [0]` で全部弾くので、実走 2 本で 1 セルも当たらなかった）。
-2. **地図上の「最長の直線」は使えない。** lanelet 1915523→1915561 のチェーンは 1,735 m で
-   ヘディング変化 0.006 rad だが、中央 1,170 m がお台場トンネルでサンプルがゼロ。A6 を切ると
-   7 区間 / 1,230 m 増えるが、**その全てが端点をトンネル内に持つ**。
-
-# Stage B の再採点 — `rescore_sf_sections_arc.py`
-
-オフライン集計ツール（`speed_scale_estimator_offline_aggregation.md`、実装 #0）の観測量
-
-```
-x_hat_s = D_arc(区間 s の通過) / ∫ v_wheel dt      （同一の時間窓）
-```
-
-で Stage B を採点し直すツール。**上の `score_sf_measurement_sections.py` を置き換えるものではなく、
-別の観測量での採点**。両方の採点が sections.yaml に残る（`stage_b` / `stage_b_arc`）。
-
-```bash
-python3 rescore_sf_sections_arc.py <Stage A のルート限定候補>.yaml \
-    --bag run1=<...>_0.mcap --bag run2=<...>_0.db3 \
-    --compare <現行の確定区間>.yaml -o sf_measurement_sections_v2.yaml
-```
-
-**`--bag` は `.db3` / `.mcap` / bag ディレクトリ / カンマ区切りの複数チャンクを取る。**
-1 走行が複数ファイルに分かれている場合は `--bag id=a.mcap,b.mcap` と渡す（別々に渡すと
-ファイル境界をまたぐ通過が両方で「通過なし」になる）。
-
-**ROS を要求しない** — 読み出しは [`sfagg/bagio.py`](sfagg/bagio.py) に一本化されていて、
-db3 は CDR を直接デコードし、mcap は `mcap` ライブラリで読む。2 走行で 4 秒。
-生 bag に無い `ndt` は `pose_with_covariance` と `initial_pose_with_covariance` から再構成する
-（`meta.ndt_source`）。
-
-## 走行別の合否と合格率を出す（実装 #1）
-
-採否のロールアップは**全走行の NG 理由の和集合**（AND）なので、集約値だけでは
-**「0/7 で慢性的に測れない区間」と「6/7 で 1 本だけ不運だった区間」が同じ `NG:B2`** になる。
-前者はゲート閾値や Stage A の見直し、後者は走行の追加が打ち手で、**区別できないと手が選べない。**
-
-**採否は変えていない。** 和集合を取る前の情報を捨てないだけの変更（合格率でのロールアップは別件）。
-
-出るもの:
-
-| 出力 | 内容 |
-|---|---|
-| 表の `合格` 列 | `合格本数/通過本数`。通過ゼロの区間は `--` |
-| `=== 区間ごとの走行別合否 ===` | 通過があった区間について走行ごとに `OK` / NG 理由 / `--`（未通過）。下に `v_min` と `a_long_p90` の実値を並べる |
-| yaml `stage_b_arc.n_runs` / `n_found` / `n_pass` / `pass_rate` | 合格率（分母は通過本数） |
-| yaml `stage_b_arc.per_run` | 走行 ID ごとに `rejected_by` とゲートに使った素の値（`coverage` / `n_poses` / `v_min` / `a_long_p90` / `wz_abs_max` / `lat_range_m` / `x_hat_arc`） |
-| `--pass-report <csv>` | **(全候補区間 × 走行) の合否 CSV。** yaml は採用区間しか残さないので、**棄却区間の内訳はここにしか残らない**（「なぜ 0 区間になったか」を後から数えるための出力） |
-
-```bash
-python3 rescore_sf_sections_arc.py candidates.yaml --map <map.osm> \
-    --bag 113252=<...>_0.mcap ... -o out.yaml --pass-report passes.csv
-```
-
-**B4 は `per_run` / `pass_rate` に入らない。** 走行平均の偏差という区間の集約量なので走行に帰属できない。
-`--b4-mode gate` で B4 だけが落ちた区間は「合格 7/7 なのに `NG:B4`」として表に出る。
-
-**`config_fingerprint` は動かない。** 追加したのは記録だけで、fatal 材料は不変（実測で一致を確認）。
-動くのは warn 側の `sections_file_sha256`（ファイル hash）だけで、これは `sfagg/config.py` が
-意図的に warn に置いている。fatal 材料は現在 8 つ（[`sfagg/config.py`](sfagg/config.py) の `FATAL_KEYS`）:
-`sections_geometry_sha256` / `map_sha256` / `weights_sha256` / `section_ids` / `total_length_m` /
-`aggregation` / `environment` / `pose_source`。
-
-## なぜ採点し直すのか
-
-`score_sf_measurement_sections.py` の採点は ①集計単位がセル ②ノードのゲートを通った採択
-サンプルだけ（しかも `max_ndt_lateral_correction` が誤った既定値 0.15）という 2 つの依存を持つ。
-オフライン集計の観測量はノードから完全に独立なので、**採点した量と運用で使う量が食い違う**。
-
-> 以下の設計判断の導出・実測表・比較した案の定量比較は
-> [オフライン集計設計](../docs/localization/sigma_run/speed_scale_estimator_offline_aggregation.md) と
-> [σ_run 実施記録](../docs/localization/sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md)
-> §14.1〜§14.16 にある。ここには**使うときに知っておくべきこと**だけを置く。
-
-## 旧 B1〜B6 からの読み替え
-
-| # | 旧 | 新 | 扱い |
-|---|---|---|---|
-| B1 | 採択セルが取れた弧長の割合 ≥ 0.8 | 区間を連続で通過できた弧長の割合 ≥ **0.98**（区間単位にしたので実質バイナリ） | ゲート |
-| B2 | `accept_rate` ≥ 0.90 | **廃止**。ノードのゲート依存。同じ役割を `env_all_zero` かつ 停止・欠測なし かつ `v_min ≥ 6.0` に置換 | ゲート |
-| B3 | \|`a_long`\| p90 ≤ 0.2 | 同じ量を計算するが**ゲートしない**（下記） | QC |
-| B4 | \|`ndt_long_signed` 偏差\| ≤ 0.03 | 同じ量を計算するが**ゲートしない**（下記） | QC |
-| B5 | 走行間再現性で順位付け | 同じ | 順位付け |
-| B6 | 1 パスあたりサンプル数 ≥ 30 | 1 パスあたり pose 数 ≥ 30 | ゲート |
-| B7 | — | \|ω_z\| max ≤ 0.05 rad/s（車線変更検知。**ノードの 0.0105 ではない**） | ゲート |
-| B8 | — | 区間内の横位置レンジ ≤ 3.0 m | ゲート |
-
-### B3 の 2 段集計を省いてはいけない
-
-`a_long` は「車輪速の 0.3 s 差分」を pose 時刻（10 Hz）で評価し、**さらに弧長 24.8 m ビンで
-平均してから** p90 を取る。2 段目を省いて生の差分で p90 を取ると、車輪速の量子化 0.0102 m/s が
-0.034 m/s² の見かけの加速度として残り、**p90 が 1.8 倍に膨らんで**閾値 0.2 の意味が変わる。
-
-### B3 / B4 は QC に降格した（`--b3-mode` / `--b4-mode` 既定 `qc`）
-
-新観測量では両方とも根拠が成立しない。`--b3-mode gate` / `--b4-mode gate` で旧挙動に戻せる。
-降格しても値は表・yaml・`--pass-report` に出続ける（捨てるのは判定だけ）。**旧 B3 なら落ちていた
-採用区間は `=== B3 を QC に降格した影響 ===` に必ず出る**（ゲートを外したのに何が入ったか
-分からない、をなくすため）。
-
-- **B3**: 防ごうとしていた窓ズレアーティファクトが新観測量では消えている。残る誤差機構は
-  δ·Δv/D で、効くのは両端の正味の速度差 Δv のほう（プール回帰の R² は Δv/D 0.563 に対し
-  \|a\|p90 0.027）。しかも片側量なので「毎回減速する場所」と「たまに強くブレーキする場所」が
-  同じ値になり、AND ロールアップと組むと**走行を足すほど区間集合が痩せる**
-- **B4**: `corr(|ndt_long_dev|, |Δx_hat|) = −0.441` で符号が逆。ルート平均の定義を変えるだけで
-  全区間の偏差が閾値の 24% 動く。そもそも B4 の目的（地図歪み $\varepsilon_{map}$ の大きい場所を
-  避ける）は**差分集計で $\varepsilon_{map}$ が消える**ことで既に満たされている
-
-> **降格で区間集合が変われば `config_fingerprint` は割れる。** 理由は「区間集合の変更」で、
-> A4 を直す場合とまったく同じ扱い（観測量そのものは変えていない）。
-
-### Δv/D の記録（実装 #2、ゲートしない）
-
-`x̂ ≈ x̂_true(1 + δ·Δv/D)` の Δv/D を**記録だけ**する。Δv = `v_exit − v_entry`（窓端を積分と
-同じ流儀で内挿）、D = 車輪速積分（= 観測量の分母そのもの。区間の公称長ではない）。
-出力は表の `Δv/D` / `±sd` 列、走行別合否ブロックの `dv_over_D` 行、yaml の
-`stage_b_arc.dv_over_D_{mean,sd}` と `per_run.{v_entry,v_exit,dv,dv_over_D}`、`--pass-report` の同名列。
-
-**平均と散らばりを分けて出すのが要点。** mean Δv/D は構造バイアス（毎回同じ信号に突っ込む）で
-**N を増やしても消えない**。sd Δv/D は交通分散で √ 減衰し δ 補正も効く。
-
-**ゲートにはしない。** Δv/D も交通依存なので、区間選定ゲートに置くと B3 と同じ病理（N 本の
-交通スナップショットから区間の恒久的性質を決め、AND で痩せる）を引き継ぐ。正しい置き場所は
-パス単位の P2 か x̂ の補正項。
-
-### ロールアップを AND から合格率へ（実装 #5、`--rollup` 既定 `and`）
-
-区間の採否は既定では**全走行の NG 理由の和集合**（AND）。P2 が「1 区間でも落ちたら走行を丸ごと
-捨てる」ので、**合格率 p の区間を足すと長さが増える代わりに採択される走行が p 倍に減る**。
-得と損が同じ天秤に乗るため固定閾値には根拠が置けず、代わりに走行 1 本あたりの期待測定長
-$E(S) = P(\text{1 走行で } S \text{ の全区間を通せる}) \times \sum_{s \in S} L_s$ を最大化する。
-区間を足す条件は長さがそろっていれば **約 $S/(S+1)$** なので、**S が大きいほど AND に一致する** ——
-この規則は AND を捨てるのではなく、**AND が過保護になるのは集合が小さいときだけ**という境界を引く。
-
-対象は **P2 と閾値を共有するゲートだけ**（`P2_SHARED_GATES = B1 / B2 / B7 / B8 / B8b`）。
-同時通過は積（独立仮定）ではなく**実データの走行集合の積集合**で数える（交通で落ちる走行は
-区間をまたいで相関する。実測 $p^2 = 0.51$ に対し実際は 4/7 = 0.57）。候補が 16 本以下なら
-全部分集合を総当たりする —— 貪欲法は「単独では損だが組めば得」を取り逃し、それを自分で
-判定できない。
-
-```bash
-python3 rescore_sf_sections_arc.py candidates.yaml --map <map.osm> --bag ... -o out.yaml
-#   -> === ロールアップの天秤 === が **--rollup and のままでも**出る（反実仮想）
-python3 rescore_sf_sections_arc.py ... --rollup rate -o out.yaml     # 採用に切り替える
-```
-
-**既定 `and` では採否が 1 区間も変わらない**（実測で採用区間・`stage_b_arc` の既存キーとも完全一致）。
-`--rollup rate` で区間集合が動いたときだけ `config_fingerprint` が割れる。
-
-> **この天秤に乗っていないコストが 2 つある。**
-> ① **走行の代表性。** P2 で落ちる走行は渋滞に当たった走行に偏るので、緩めるほど残る走行が
-> 「空いている側」に寄る。E では測れない（`=== 走行の交通依存指標 ===` で別途見ること）。
-> ② **走行間Δ の読み替え。** 採用区間の `inter_run_dsf` は全走行の値のままなので、運用で見えるのは
-> `inter_run_dsf_p2` のほう（実測で両方向に動いた）。
-
-### 走行の交通依存指標（実装 #3c、ゲートしない）
-
-`=== 走行の交通依存指標 ===` を出す（`sfagg.traffic`）。出力は群レベル（速度プロファイルの分散分解
-`構造分散 : 交通分散`）、走行レベルの表（所要 s / 遅延率 / 停止超過 s / 停止時間 / 交通低速% /
-平均速度）、yaml `meta.traffic_context`。
-
-```bash
-# --map があると A4 対象地物 (stop_line / traffic_light / crosswalk_polygon) からの
-# 距離が使える。--no-traffic-report で丸ごと止まる（採点結果は変わらない）
-python3 rescore_sf_sections_arc.py candidates.yaml --map <map.osm> --bag ... -o out.yaml
-```
-
-**足切りには使わない。** 「交通による走行の事前選別は不要」が実測で結論されている —— 走行効果は
-`v_min` 分散の 70% を占めるのに、どの事前指標も相関 \|r\| ≤ 0.33 でそれを予測できない。
-用途は σ_run の解釈への注記ひとつだけ。読むときの約束が 3 つある。
-
-- **群レベルは 2 本以上でないと出ない**（同一場所の走行間分散なので原理的に 1 本では出ない）。
-  SW 89% : 11% / NE 86% : 14% のようにほぼ同じなら、**方向で交通状況が違ったのではない**と言える
-- **走行レベルは時間ベースだけ。** 空間ビンの平均速度は停止時間に鈍感で、**最も滞留していた走行が
-  最も良く見えてしまう**。`停止超過 s` は同一点（20 m 以内）に止まった他走行の中央値からの超過で、
-  stop&creep&stop は 1 回の待ちにまとめてから比べる
-- **「交通低速% が 0 だから測定はクリーン」とは言えない。** 交通低速% 0.0% のまま δ·Δv/D バイアスが
-  デッドバンドの 4 倍乗るパスが実在する。汚染を見る量は**パスごとの Δv/D** と `v_min` の余裕
-
-### δ 補正の QC 併記（実装 #4、`--delta-ms`）
-
-`x̂_true = x̂ / (1 + δ·Δv/D)` を **QC として併記**する。**観測量そのものは変えない** ——
-出力 yaml の `x_hat_*` も採否も動かないので `config_fingerprint` は割れない。
-
-```bash
-python3 rescore_sf_sections_arc.py ... --delta-ms 45.9     # Stage B（区間ごとの縮小率）
-python3 sf_aggregate_run.py     ... --delta-ms 45.9        # Stage 2（走行代表値の QC）
-```
-
-| 段 | 出るもの |
-|---|---|
-| Stage B | 採用区間ごとに `Δv/D` / バイアス% (= δ·mean Δv/D) / 走行間Δ% の補正前後と縮小率 |
-| Stage 2 | `run.json` の `delta_qc`: 区間ごとの `dv_over_D` / バイアス% / 補正後 x̂、走行の `x_hat_run_corrected` と `x_hat_run_shift_pct` |
-
-**δ を渡さなくても感度（δ 1 ms あたりの x̂ のずれ [%]）は出る。** δ の相対確度がそのまま採用区間数に
-効く（±10% で実効長 135 → 250 m、±40% で SW 全滅）ので、δ を決める前でも敏感さは読めたほうがよい。
-**既定値は置かない** —— δ は構成ごとの定数なので、測ってから渡すもの。
-
-`sfagg/observable.py` の `PASSES_COLUMNS` に `v_entry` / `v_exit` / `dv` / `dv_over_D` を足してある。
-`REQUIRED_COLUMNS` には足していないので**旧 `passes.csv` もそのまま読める**（その場合
-`delta_qc.available: false`）。
-
-### 窓の逃げ幅と QC のクランプ除去は別物
-
-| オプション | 既定 | 役割 |
-|---|---|---|
-| `--boundary-eps` | 0.5 m | 観測量の窓を s=0 / s=L で切るときの逃げ幅。ポリライン端では投影がクランプされて s が張り付く平坦域ができ、ちょうど 0 では横切り時刻が一意に決まらない |
-| `--clamp-trim` | 1.0 m | 横位置・ヘディングの **QC から**クランプ試料を外す幅。省くと横位置レンジが 0.3 m → 7.7 m に化ける |
-
-**1 個にまとめて 1.0 m にすると加重SE が 0.0072% → 0.0081% に悪化する。**
-
-## お台場・臨海副都心での再採点結果（2026-09-04）
-
-**区間集合は変わらない**（旧も新も 9 区間 / 1,335 m、棄却も同じ 3 本）。変わったのは精度で、
-走行間差 std が 0.0566% → **0.0236%**、ルート平均の加重SE が 0.0209% → **0.0072%**。
-
-## 検証コマンド
-
-```bash
-M=<map.osm>; C=sf_map.csv
-# 1. パース健全性 (node 84,254 / lanelet 2,414 / road 1,970 本 95,020 m / 中央値 35.3 m)
-python3 extract_sf_measurement_sections.py $M -o /tmp/a.yaml
-# 2. 座標系と勾配計算 (corr -0.876 / 傾き -1.041 / 切片 -0.27 deg = IMU 取付けバイアス)
-python3 extract_sf_measurement_sections.py $M --validate $C -o /tmp/a.yaml
-# 3. A6 の効果 (A6 なしで 58 区間 9,275 m、あり 51 区間 8,045 m。差分 7 区間はすべてトンネル内)
-python3 extract_sf_measurement_sections.py $M --no-a6 -o /tmp/noa6.yaml
-# 5. 閾値スイープ
-python3 extract_sf_measurement_sections.py $M --sweep
-# 6/7. カバレッジバイアスの消失と必要パス数
-python3 score_sf_measurement_sections.py /tmp/a.yaml $C --coverage-bias
-```
-
-## 既知の制限
-
-- **A8 は隣接車線を弾かない。** 並行車線の等価クラス宣言（`parallel_group`）は実装済だが（上の A8 行）、`lane_change` タグによる除外は未実装 —— タグを lanelet 側からどう引くかが確定していない。車線変更で横位置がぶれると弧長・セル割当がぶれるのは残ったままで、代表の選択は Stage B の B8b が受けている。
-- ~~**ルート限定を `sf_map.csv` の位置でやっている。**~~ → **2026-09-08 に廃止（上記 Stage A 節）。** Stage B が実走行の pose から絞るので Stage A 側のマスクは不要で、区間を途中で切る害だけがあった。
-- **`--sweep` はセル単位のばらつきを出さない**（Stage B を通さないため）。長さと区間数の交換関係しか見えないので、最終判断は Stage B の走行間Δまで見ること。
-- **σ_run（走行間再現性）はこのツールでは測れない。** 必要パス数の算出はランダム成分のみで、積載・タイヤ温度など走行共通のオフセットは別途 S2-1 で実測する必要がある。
-- **`rescore_sf_sections_arc.py` の `env_all_zero` は `environment_id` トピックで判定している。** LL2 の `degenerate_area` からの点-多角形判定（実測で不一致 0 件）への置き換えは実装 #1b。どちらで採点したかは `meta.stage_b_env_source` に記録される。
-- **`rescore_sf_sections_arc.py` は 1 区間あたり 1 パスしか取らない**（最長の連続塊）。同じ区間を 1 走行で複数回通る運行では取りこぼす。実装 #3（`sf_extract_run.py`）で複数パスに対応する。
-- **読み出しは `sfagg.bagio` に一本化した**（2026-10-07）。db3 だけでなく mcap が読め、生 bag の `ndt` は再構成され、分割 bag をまとめて 1 走行として読める。並びは**記録時刻順ではなくメッセージの stamp 順**になった（`np.interp` / `np.searchsorted` が昇順を前提にするため。QoS の詰まりで記録順と stamp 順が食い違う bag では以前のほうが誤っていた）。
-
----
-
-# 本番パイプラインの観測量 — `sfagg` (Stage 1 / Stage 2)
-
-`sf_extract_run.py`（bag → `passes.csv`）と `sf_aggregate_run.py`（`passes.csv` → `run.json`）。
-**σ_run の判定に使う数字はこのパイプラインが出す。** 設計は Autoware 側の
-`docs/localization/sigma_run/speed_scale_estimator_offline_aggregation.md`。
-
-## 用語 — `c(N)` / `c(inf)` と 3 つの掃引
-
-doc（ロードマップ §1.2）の定義。**旧称「崖」「窓掃引」はどちらも 1 語で別のものを指していた**ので、
-2026-09-11 に書き分けた。**過去のログ（`window_sens/*.log`）には旧称が残っている。**
-
-| 語 | 意味 | 値 / モード |
-|---|---|---|
-| **許容上限 `c(N)` = 目標/√(1/N + 1/N_base)** | **その走行本数 N で** σ_eff ≤ 0.02% を満たせる σ_run の上限。**越えても走行を足せば届く** | N=7, N_base=6 で 0.0359%。**N_base=7（Phase B の確定値）で 0.0374%** |
-| **到達限界 `c(inf)` = 目標·√N_base** | N をいくら積んでも届かない境界。`runs_needed` が `None` を返す | N_base=6 で 0.0490%。**N_base=7 で 0.0529%** |
-| **窓位置掃引** | 窓の**長さを変えずに**区間内を `--stride` 刻みで平行移動 | `--mode groupest`（既定 2 m × 11 窓位置） |
-| **窓長掃引** | 窓の**長さ** W を振る | `--mode width` |
-| **詰め掃引** | 両端 / 片端を c [m] 詰める | `--mode trim` |
-
-## 観測量の定義（2026-09-11 / Phase A で変わった）
-
-```text
-x̂_s   = OLS(切片あり) で Σ‖Δp‖ の累積を車輪積分距離に回帰した傾き / (1 + δ·Δv/D)
-x̂_run = Σ_s w_s · x̂_s                              w_s = sections.yaml の長さ重み
-```
-
-**それ以前は `x̂_s = D_arc(窓の端点間の弧長) / ∫v_wheel dt`** で、窓内に pose が 100 本以上
-あっても**両端 2 本でしか決まっていなかった**。窓端の縦オフセット差 Δe が丸ごと x̂ に乗る。
-窓内の全 pose で回帰すると σ_run が SW 0.0713% → 0.0266% / NE 0.0305% → 0.0241% に下がった。
-
-**切片ありの OLS で確定。** 改善が 1.5 倍で頭打ちなのは自己相関ではなく共線性（e(s) のうち s に
-線形な成分は「x が違う」ことと区別できずフィットに吸収される）なので、**GLS も頑健回帰も OLS に
-勝たない**。導出と掃引の実測は
-[技術レビュー用設計書 §4.1.3](../docs/localization/design/技術レビュー用設計書_4_観測量と統計モデル.md)。
-
-## `passes.csv` の 4 推定量
-
-| 列 | 分子 | 推定 | δ |
-|---|---|---|---|
-| **`x_hat_regress_arc`** | Σ‖Δp‖ | 窓内全 pose の OLS | **当たる**（主） |
-| `x_hat_regress` | s_along（ポリライン投影） | 同上 | 当たる |
-| `x_hat_arc` | Σ‖Δp‖（端点補間込み） | 端点 2 点 | 当たらない |
-| `x_hat_chord` | ‖p_exit − p_entry‖ | 端点 2 点 | 当たらない |
-
-`x_hat_regress_arc_raw` / `x_hat_regress_raw` に δ 未補正の値が残るので、**δ は後から検算できる**
-（`run.json` の `delta_qc.reproduces_x_hat_run`）。
-
-**`--estimator` の選択肢は `regress_arc`（既定）/ `arc` / `chord` / `regress`。**
-どれを選んでも `run.json` には 4 つとも出る。**`estimator` は `config_fingerprint` に入らない**
-—— Stage 1 が 4 つとも計算するので、入れると Stage 1 と Stage 2 の digest が原理的に一致しなくなる。
-**その代わりグループ分けの鍵が `(config_fingerprint, estimator)` の組**（`sfagg.config.group_key()`）。
-digest だけで束ねると、同じ `runs/` に貯まった `--estimator arc` の run.json と既定
-`regress_arc` の run.json が 1 グループになり、**端点比で 0.01〜0.02% 違う x̂_run が
-黙って一緒に平均される。**
-
-### 分子の流儀は 2 つあり、これは分散ではなくバイアスの話
-
-| 分子 | バイアス | 性質 |
-|---|---|---|
-| `arc` = Σ‖Δp‖ | **+0.017%** pose ノイズで弧長が膨らむ | **localization 構成依存。構成が変われば差分で相殺しない** |
-| `proj` = s_along | **−0.026%** 実際の蛇行を射影で落とす | 走者・ルート依存で場所固定寄り。同一ルートの差分では相殺する |
-
-**車輪は実経路（蛇行込み）を回すので、分子として正しいのは `arc`。** `proj` 側は
-`x_hat_regress` として併記し、**2 つの差 `regress_gap` を構成ドリフトの検出器**に使う
-（ベースライン: odaiba_shinagawa SW −0.0455% / NE −0.0399% / odaiba_rinkai −0.0256%）。
-`arc` 側のバイアスは構成が変われば差分で相殺しないので、**この検出器が唯一の歯止め。省略しないこと。**
-
-## δ は構成の属性（CLI からは渡せない）
-
-```yaml
-# sections.yaml
-meta:
-  aggregation:
-    delta_ms: 45.9   # pose に対する velocity_status の stamp オフセット
-```
-
-`AggregationParams.delta_ms` は `WINDOW_KEYS`（= fatal）なので、**δ が違えば
-`config_fingerprint` が割れ、混ぜられなくなる。** それが正しい挙動（δ は構成の定数）。
-
-- **`sf_aggregate_run.py --delta-ms` は廃止した。** 観測量に昇格した後も残すと**二重に当たる**。
-  渡すと exit 2 で移行先を案内する。**感度解析は `sf_window_sensitivity.py --deltas-ms`。**
-- **δ は推定量の後段で当たる。** `dv_over_D` は窓端の速度差 / 車輪距離で推定量と独立なので
-  合成できる。**区間ごとに当ててから長さ加重平均する順序を守ること**（逆順だと区間ごとの
-  Δv/D の違いが潰れる）。
-- **既定値は置かない。** 45.9 ms は odaiba_shinagawa / 2026-07-23 / 車両 `e14508f0` の値。
-  **ルート・車両が変われば `sf_delta_identity.py lag` で測り直す**（odaiba_rinkai は未測定なので
-  δ 無しで運用中）。
-
-> **未解決**: キャンペーン（[計画書](../docs/localization/campaign/campaign_automation_plan.md) P7）は
-> δ を 45.9 ms のまま凍結して回す。しかし実データでは **2026-08-24 → 08-25 で車両 ID が重なり 0 日で
-> 完全に切り替わっている**ので、上の規則「車両が変われば測り直す」と正面から衝突する。
-> `sf_delta_identity.py` は replay db3 前提でパスも直書きなので、現状そのままでは測り直せない。
-
-## δ は `passes.csv` 自身とも突き合わせる
-
-`config_fingerprint` は「構成が何を指示したか」しか見ていない。**観測量に実際に何が当たったかは
-`passes.csv` の `delta_ms_applied` 列にしか書いていない**ので、Stage 2 はこの 2 つを突き合わせて
-食い違えば exit 2 にする（`sfagg.aggregate.check_delta_against_config`）:
-
-```
-エラー: δ の食い違い: passes.csv に当たっている δ と構成 (sections.yaml の meta.aggregation.delta_ms) が違う
-  passes.csv (delta_ms_applied): 45.9 ms
-  構成 (meta.aggregation.delta_ms): 無し
-```
-
-**この検査が要る理由**: `meta.json` があれば窓の食い違い（`WINDOW_KEYS`）として fatal になるが、
-**`--no-meta` や sidecar 無しで `passes.csv` を運ぶと warn に落ちる。** そこでも効くのは
-データ自身を正とするこの検査だけ。放置すると δ 補正済みの x̂_run が「δ 無し」の digest で
-記録され、**未補正の走行と 0.037% ずれたまま平均される**（目標 0.02% より大きい）。
-
-## 旧 `passes.csv` は読めない（意図的）
-
-`x_hat_regress_arc` を `REQUIRED_COLUMNS` に入れてあるので、Phase A 前の `passes.csv` は
-読み込みの時点で exit 2 になる。**観測量が違うものを混ぜないための構造的な歯止め**で、
-`config_fingerprint` の break と合わせて二重になっている。再抽出すること。
-
-## pose の出どころ（`pose_source`）は fatal
-
-生 bag（車両が録った本番 NDT pose）と replay bag（手元のリプレイが出した pose）は、
-**同じ走行でも 80 m 窓で $\hat{x}$ が 0.11% 違う**。混ぜられないので `pose_source` を
-`FATAL_KEYS` に入れてある（2026-10-07）。
-
-- 値は `replay`（既定）/ `vehicle_raw`。Stage 1 が bag から推定し、`--pose-source` で明示もできる
-- **既定 `replay` のときはキーごと省く**ので、Phase A〜D の既存 317 本の digest は 1 つも動かない
-- Stage 2 は Stage 1 の記録から引き継ぐ（`--no-meta` では引き継げず warn が出る）
-- 割れたときは `explain_groups()` が `[fatal] pose_source: None != 'vehicle_raw'` と名指しする
-
-**生 bag には `ndt`（`initial_to_result_relative_pose`）が無い**ので、`pose_with_covariance` と
-`initial_pose_with_covariance` から再構成する。stamp が完全一致した組だけを使い、補間はしない。
-記録されていればそちらを使う。結果は `meta.ndt_source` ∈ {`recorded`, `reconstructed`, `absent`}。
-
-> **実機と replay で NDT 安定性チェックの設定が逆**: 実機のノードは無効、手元の replay は有効。
-> $\hat{x}$ には効かない（Stage 1 は `debug_info` を使わない）が、**V6 のクロスチェックには効く**。
-> replay で取った V6 の結果は実機のノードの挙動を代表していない。詳細は
-> [キャンペーン計画](../docs/localization/campaign/campaign_automation_plan.md)。
-
-## Stage B（区間採点）とは観測量が違う
-
-`rescore_sf_sections_arc.py` は**端点推定量のまま**で、Phase A では触っていない。
-**区間の採否は相対比較にしか使わないので実害は無い**という判断。
-後から「なぜ 2 つの観測量があるのか」を再発見しないよう、ここに明文で残す。
-
-## Stage 3 — 判定・提案・適用（`sf_decide.py` + 台帳）と運用手順（Phase D、#9〜#12）
-
-> 設計: [オフライン集計設計 §Stage 3](../docs/localization/sigma_run/speed_scale_estimator_offline_aggregation.md) /
-> [Phase D 実行計画](../docs/localization/phase_D/phase_d_execution_plan.md) /
-> [実施記録](../docs/localization/phase_D/phase_d_execution_record.md)
-
-### 0. 1 回の判定でやること（通し）
-
-```bash
-cd ~/scripts_for_autoware/track_speed_scale_factor
-M=~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
-S=results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml      # 群ごとに別
-
-# (1) ルート判定（リプレイ前。周回を通る bag だけ残す）
-python3 check_route_coverage.py --bag <bag> --sections $S
-
-# (2) Stage 1（bag → passes.csv）。**--map と --vehicle-param は必須**
-#     生 bag を読むときは --pose-source vehicle_raw（既定 auto は bag から推定する）
-python3 sf_extract_run.py --bag <bag> --sections $S --map $M \
-    --vehicle-param <車載の vehicle_velocity_converter.param.yaml> \
-    -o results/runs/runs_sw53_pb --run-id <MMDD_hhmmss>
-
-# (3) Stage 2（passes.csv → run.json）
-python3 sf_aggregate_run.py --passes results/runs/runs_sw53_pb/<id>.passes.csv --sections $S -o results/runs/runs_sw53_pb
-
-# (4) 路面判定（取得日ぶんをまとめて）
-python3 phase_c_weather_join.py --write-road-state phase_c_road_state_<date>.json
-
-# (5) 判定（dry-run。台帳に残す）
-python3 sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger results/ledger/sf_ledger.csv \
-    --report results/reports/ --json results/ledger/decide_<date>.json
-
-# (6) action=proposed のときだけ: 提案を出す → **人がレビュー** → 適用
-python3 sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger results/ledger/sf_ledger.csv \
-    --emit-proposal -o proposals/
-patch --dry-run -p1 -d <param_file の親> -i proposals/<date>.patch     # 確認
-python3 sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger results/ledger/sf_ledger.csv \
-    --emit-proposal --apply --applied-by <名前>
-```
-
-終了コード: **0** `none`（書き換え不要）/ **1** `proposed` / **2** 入力不正 / **3** `escalated` / **4** `blocked`。
-
-### 1. 毎回守ること（守らないと母集団が壊れる）
-
-| # | 守ること | 破ったときに起きること |
-|---|---|---|
-| 1 | **同じ向き・同じ経路**を走る | 往復混在は P2 の前提を壊す（設計 未決事項 4） |
-| 2 | **降雨中・直後は解析から除外**（`--road-state`） | 雨中込みでは点推定でも完了条件を通らない（Phase C §14.1） |
-| 3 | 構成（地図・区間 yaml・δ・ワークスペース）を**凍結** | `config_fingerprint` が割れ、ベースラインが使えなくなる |
-| 3b | **pose の出どころを混ぜない**（生 bag と replay） | 同じ走行でも 80 m 窓で 0.11% 違う。`pose_source` が fatal なので自動で割れるが、割れたら別母集団として扱う |
-| 4 | **N は複数日で積む**（現行区間で 20 本前後・3〜4 取得日） | 1 日 8 本では c(8)=0.0386% で σ̂ 0.044% が通らず `blocked` |
-| 5 | Stage 1 に **`--vehicle-param` を必ず渡す** | `applied_global_sf` が空になり、`G_old` を台帳から復元できない。既存 70 本は空のままで、適用値が同じことは mtime と bag 時刻の突き合わせでしか示せていない（Phase D 実施記録 §7.4）|
-| 6 | `--apply` は**提案をレビューしてから** | `--emit-proposal` なしの `--apply` はツールが拒否する |
-
-### 2. `policy.yaml`（`policy_odaiba_shinagawa.yaml`）
-
-| 節 | 内容 |
-|---|---|
-| `groups` | 群ごとの `baseline` / `runs` / `sections`。測定区間が方向ごとに別なので群も別 |
-| `population` | 入力条件 — `road_state`（雨中・ウェットを外す）・`wet_policy`・`min_days`・構成の同一性 |
-| `merge` | 群をまたいだ合流。`difference_test`（計画 §2.6） |
-| `decision` | `k`（既定 2.5）・`min_runs`・`require_sigma_le_c_n`・`max_step`・目標 0.02%・偏りの注記 |
-| `write_target` | **`global` 固定**（per_area は同時に動かさない＝二重補正ガード） |
-| `global` / `per_area` | 書き換え先（**車載の実効パス**。ここの現在値が $G_{old}$ になる）と、実効スケール併記用の per-area 参照 |
-
-**全キーの一覧と、各ルールを決めた日・出典**は
-[技術レビュー用設計書 §6.3](../docs/localization/design/技術レビュー用設計書_6_運用設計.md)。
-ここには運用で引く節の意味だけを置く。
-
-### 3. `action` の読み方
-
-| action | 意味 | 次にやること |
-|---|---|---|
-| `none` | 差は検出限界以下（\|Δ\| ≤ k·σ_eff） | 何もしない。台帳に残る |
-| `proposed` | 有意 | 提案を出してレビュー → `--apply` |
-| **`blocked`** | **この判定群では判定できない**（N 不足 / 単日 / σ̂ > c(N)） | **「差が無い」ではない。**走行を足す。必要 N がレポートに出る |
-| `escalated` | \|Δ\| > `max_step`、または**群間の Δ が説明できない** | 人が見る。群間不一致は場所・当日条件側の疑い |
-
-### 4. 台帳 `ledger/sf_ledger.csv`
-
-**append-only。** `record_type` が `run`（走行 1 本）か `decision`（判定 1 回）。
-同じ走行は 2 回書かない（鍵 = `run_id` + `passes_csv_sha256`）。
-`--apply` は**行を書き換えず** `action=applied` の行を追記し、`parent_ts` で提案行を指す。
-その行の `x_bar` が次の $\hat{x}_{base}$ になる。
-
-### 5. 検証（V6 / V8 / V10）
-
-```bash
-# V6: ティック集計とのクロスチェック（bag は要らない）
-python3 sf_verify_v6_v8.py v6 --runs results/runs/runs_sw53_pa
-
-# V8: 欠損への頑健性（bag を写して topic を落とす。1 本 2 秒 + コピー時間）
-python3 sf_verify_v6_v8.py v8 --bag <bag dir> --sections $S --run-id <id> --map $M
-
-# V10 ほか単体テスト
-python3 test_sfagg_decide.py && python3 test_sfagg_ledger.py \
-  && python3 test_sfagg_proposal.py && python3 test_sfagg_report.py
-```
-
-**V6 の読み方**: ティック集計と区間弧長比の差は **一致を要求しない**。ティックごとの比の
-ばらつきが sd 1.8%/tick あり、20〜35 本では SE 0.43% になる —— 区間弧長比の加重 SE 0.0072% より
-**60 倍粗い**。差の内訳は 射影（弧長 vs 弦長）−0.042% / 窓ズレ（半ティック）0.017% /
-量子化 0.001% で、いずれも 1 桁以上小さい。合格基準は「残差がティック雑音の 3σ 以内」。
-
-### 6. 2 群（SW / NE）の合流
-
-`|Δ_SW − Δ_NE| ≤ k·√(σ_eff,SW² + σ_eff,NE²)` を満たすときだけ合流し、外れたら `escalated`。
-車両側の SF ドリフトは両方向に同符号・同程度で出るはずなので、**片群だけの Δ は場所・当日条件側の量**
-（Phase C が SW だけに見た −0.094% のステップ）。黙って半分に薄めて提案しない。
-**符号一致は要件にしない**（片群が Δ≃0 だと永久に提案が出ない）。
-式の導出は [技術レビュー用設計書 §4.6](../docs/localization/design/技術レビュー用設計書_4_観測量と統計モデル.md)。
-
-2026-09-17 の初回判定（dry-run）: SW Δ −0.0459%（デッドバンド 0.0477% の 0.96 倍）/ NE −0.0002% /
-**合流 Δ −0.0225%、デッドバンド 0.0334% → `action=none`**。
-Δ には $\hat{x}_{base}$ が 07-23 単日であることの偏り −0.02〜−0.03% が乗っている（rationale に必ず出る）。
-
----
-
-## Phase B — ベースラインとプール σ̂（`sf_sigma_run.py`、2026-09-14）
-
-> **2026-09-17 改訂（Phase C 実施記録 §14）— 完了条件は「σ̂_run の点推定 ≤ c(N)、かつ N に別日を含む」。**
-> 90% CI 上限は併記（合否に使わない）。σ̂ は F が通ればプール、破れたら判定群だけの std（F は診断）。
-> 雨中・ウェットは計画 §2.4 の路面ルールで判定群から外す（`--road-state`）。exit 0 は `complete_ok`。k の既定は 2.5。
->
-> ```bash
-> python3 phase_c_weather_join.py --write-road-state phase_c_road_state_20260917.json      # 走行ごとの路面判定
-> python3 sf_sigma_run.py --baseline baseline_sw.json --runs 'runs_sw53_pb/*.run.json' \
->     --sections sf_measurement_sections_sw_a4_53_a9_53.yaml \
->     --road-state phase_c_road_state_20260917.json [--wet-policy default|strict] --json out.json
-> ```
-> 2026-09-17 の値（乾き）: SW N 22 σ̂ 0.0440% ≤ c 0.0461% ✅ / NE N 24 σ̂ 0.0434% ≤ c 0.0466% ✅（NE の F は 3.84 vs 3.85 の境界。破れると非プール 0.047% で ❌、必要 N 28〜29）。
-
-doc: `docs/localization/phase_B/phase_b_execution_plan.md`。Stage 3（`sf_decide.py`、#9）の**統計部分だけ**を
-先に切り出した読み出し専用 CLI。判定（Δ の有意性・提案 patch・台帳）はしない。
-
-```bash
-# ベースラインを凍結する（既存 7 本から。手で書かない）。台帳 (#9) ができたら decision 行に移す
-python3 sf_sigma_run.py --write-baseline results/baseline/baseline_sw.json --baseline-runs 'results/runs/runs_sw53_pa/*.run.json' --label sw
-# 判定群を足して評価する（--runs 0 本 = 現状値）。exit 0 = 完了条件を満たした / 1 = まだ / 2 = 同じ母集団でない
-python3 sf_sigma_run.py --baseline results/baseline/baseline_sw.json --runs 'results/runs/runs_sw53_pb/*.run.json' \
-    --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml [--json report_sw.json]
-```
-
-**設計判断 3 つ（ユーザー確認済み）**:
-
-| | 内容 | 実体 |
-|---|---|---|
-| **N_base = 7** | odaiba_shinagawa / 07-23 の既存 7 本を群ごとにベースラインに凍結。新規走行は全部判定側 N | `baseline_{sw,ne}.json`、`sfagg.stats.DEFAULT_N_BASE` |
-| **σ̂_run はプール** | σ̂² = [(N_base−1)s_base² + (N−1)s_cur²]/(N_base+N−2)。平均は違ってよいが分散は同じと仮定し、**F = s_cur²/s_base² で検査**。F が破れたら判定群のみの std で読む | `sfagg.stats.sigma_run_pooled()`（`f_ratio` / `f_crit` / `f_ok`） |
-| **完了条件**（09-17 改訂） | **点推定 σ̂ ≤ c(N)**。CI 上限は併記で合否に使わない | `sfagg.stats.c_n()` / `c_inf()` / `f_up()` / `runs_needed_ci()` |
-
-> 統計の導出（プールと F、CI、必要 N、日内 σ_w）は
-> [技術レビュー用設計書 §4.3](../docs/localization/design/技術レビュー用設計書_4_観測量と統計モデル.md)。
-
-**`regress_gap` の帯（構成ドリフトの検出器）は `sections.yaml` の `meta.qc.regress_gap_band`** に置いた
-（SW [−0.0690, −0.0328]% / NE [−0.0669, −0.0222]%。ベースライン 7 走行の観測範囲を外側に丸めたもの）。
-Stage 2 が帯外なら `warnings` に名指しで出す（`run.json` の `regress_gap_band.inside`）。
-**`meta.qc` は fingerprint の材料に入らない**（warn バケツ）—— fatal に入れると帯を引き直すたびに
-ベースラインが使えなくなる。`test_sfagg_aggregate.py [10]` がそれを固定している。
-帯を yaml に足すと `sections_yaml_sha256` が動くので、**旧 passes.csv を新 yaml で再集計すると
-「sections_yaml_sha256 が Stage 1 と違う」の warn が出る**（fatal ではない。geometry は同じ）。
-
-**横位置補正の併記列（Phase C-ex §12、2026-09-16）**: NE `sf_101` の x̂ は横位置 `lat_off_med_m` に +0.116 %/m の
-一次依存がある（乾いた走行 5 日すべてで正、C-ex §5）。区間エントリ `sections[sf_101].lateral_correction:
-{slope_per_m, lat_ref_m, source}` に凍結値を置くと、Stage 2 が **`x_hat_run` を動かさずに** 併記列
-`x_hat_run_latcorr`（= Σ w_s·(x̂_s − slope·(lat_s − ref)））と `lateral_correction{applied, spec, by_section}` を
-run.json に出す。fingerprint には入れない（幾何ではない）ので旧 passes.csv の再抽出は不要、Stage 2 だけ回し直す。
-
-```bash
-# 併記列で σ_run / 日間差を評価する。ベースラインも同じ列で読むので baseline.json は 09-16 以降の形
-# (x_hat_runs_latcorr を持つ) が要る。補正定義が走行間・ベースラインで違えば exit 2。SW (補正なし) も exit 2
-python3 sf_sigma_run.py --baseline results/baseline/baseline_ne.json --runs 'results/runs/runs_ne53_pb/*.run.json' \
-    --sections results/sections/sf_measurement_sections_ne_a4_53_a9_53.yaml --lat-corrected --json results/analysis/phase_c/phase_c_sigma_run_ne_<日付>_latcorr.json
-```
-
-Phase D の判定は `x_hat_run` で行う。補正列は日効果の解釈（Phase C）の材料。勾配は走行を足しても再推定しない。
-
-### 取得日ごとの処理（Step 2。1 日目 = 2026-07-27 を 2026-09-14 に処理）
-
-実施記録: `docs/localization/phase_B/phase_b_execution_record.md`。
-
-```bash
-# (a) リプレイ後 (run_replay_list.sh)、replay_list.txt の有効行を一括で Stage 1 → Stage 2。
-#     SW / NE 両方の sections で Stage 1 を回し、通過した側に置く。run_id は MMDD_HHMMSS (例 0727_100817)。
-#     周回外 (どちらも通過 0) は「???」と出して成果物を残さない。--only-done で再生と並行実行できる
-./phase_b_process_replay_list.sh [--only-done] [replay_list.txt] [summary.log]
-# (d) δ QC。--base で取得日フォルダを差し替える (既定は 07-23)。final_merged/ が 1 段深い階層も探す
-python3 sf_delta_identity.py lag --base ~/rosbag_replay/x2_dev_…_20260727_090000 --runs 100817,101932,…
-# Step 3
-python3 sf_sigma_run.py --baseline results/baseline/baseline_sw.json --runs 'results/runs/runs_sw53_pb/*.run.json' \
-    --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml --json results/analysis/phase_b/phase_b_sigma_run_sw_<日付>.json
-```
+スクリプト・`sfagg/`・テスト・設定の雛形（`policy_odaiba_shinagawa.yaml`・`campaign_example.yaml`）は
+直下、計測・解析の出力は `results/` に置く。
 
 | 置き場 | 中身 |
 |---|---|
-| `runs_sw53_pb/` `runs_ne53_pb/` | 判定群（`_pa` はベースラインで凍結。混ぜない）。07-27: SW 6 / NE 6 本 |
-| `phase_b_sigma_run_{sw,ne}_20260914.json` | 1 日目の `sf_sigma_run.py --json` |
+| `results/sections/` | 区間選定の成果物（`sf_measurement_sections*.yaml`・`candidates_*`・`passes_*.csv`・`route_cells_*.csv`） |
+| `results/baseline/` | `baseline_{sw,ne}.json` |
+| `results/runs/` | 走行ごとの出力 `runs_*`（Stage 1 / 2）。旧 `runs/`（09-02 の 2 本）は `runs_0902/` |
+| `results/analysis/phase_b/`, `phase_c/` | σ_run 評価 JSON・路面判定・NDT 層別など Phase B/C の解析出力 |
+| `results/analysis/window_sens/`, `delta_id/` | 窓感度・δ 同定のログ |
+| `results/ledger/`, `results/reports/` | Stage 3 の台帳・判定ログとレポート |
+| `results/weather/` | `fetch_jma_weather.py` が落とす気象 CSV（取得日ごと） |
+| `results/campaigns/<name>/` | キャンペーンの作業ディレクトリ。**自己完結**（区間・ベースライン・走行・台帳・レポート・`policy.yaml`・`state.json`・`issues.jsonl` を内包し、上の `results/` 直下には触らない） |
+| `results/_backup/` | 再処理前の退避（`*.bak-*`。ファイル・`runs_*` とも） |
 
-**2026-09-15: 2 日目（07-28）で Phase B は打ち切り。** $F$ 比が両群とも臨界超過（日間変動）。
-**Phase A の σ_run（SW 0.0266% / NE 0.0241%）は単一日 7 本の下振れ**で、3 日で引き直すと日内だけで
-約 0.040%、必要 N は 36〜45 本。日効果は δ 補正前でも端点推定でも同じ大きさで出るので観測量の
-アーティファクトではない。SW と NE で 3 倍違う非対称は未解明 → Phase C。詳細は
-[Phase B 実施記録](../docs/localization/phase_B/phase_b_execution_record.md) §6〜§8、§10。
+`results/runs/`・`results/_backup/runs_*/`・`results/analysis/{window_sens,delta_id}/`・
+`results/campaigns/`・`results/weather/` は git 管理外。`docs/localization/` 本文中の識別子としての
+ファイル名（例「`runs_ne53_pb` の 31 本」）は整理前の書き方のままなので、上の表で読み替えること。
 
-出力の読み方（`[4] 完了条件`）: ✅/❌ は「σ̂ ≤ c(N)」「CI 上限 ≤ c(N)（プール = Phase B の到達点）」
-「同（非プール）」「等分散」の 4 行。判定側 N=0 のときは c(N) が定義できないので、ベースライン群を
-N=N_base の判定群と見なした c(N_base; N_base) に対する現状値を出す（Phase A 実施記録 §2.3 と同じ土俵）。
-`[5]` の日ごとの群平均と日間 / 日内 std は Phase C の材料。
+## スクリプト一覧
 
-- `--n-base` を持つ CLI（`sf_window_sensitivity.py`）の既定は `DEFAULT_N_BASE` に揃えた。CSV の列名は
-  `sigma_eff_pct_nbase<N>` と N_base の値を含む（6 の直書きをやめた）
-- `test_sfagg_stats_real.py` は S<3 のルート（shinagawa SW=2 / NE=1 区間）では成分分解・ρ₁ を
-  スキップし、σ_run と `[7] Phase B` のプール推定だけを見る
+### 本番パイプライン
 
----
-
-# 数カ月キャンペーンの日次自動処理 — `sf_campaign.py`
-
-数カ月分の走行ログを **1 日ずつ無人で**処理する。目的は実車で自動起動させる運用を見据えた
-**動作検証と課題出し**で、σ_eff を良くするためのものではない。
-設計と現状は [キャンペーン計画](../docs/localization/campaign/campaign_automation_plan.md)。
-
-```bash
-cp campaign_example.yaml campaign_<name>.yaml && $EDITOR campaign_<name>.yaml
-python3 sf_campaign.py --config campaign_<name>.yaml --dry-run    # 9 ステップの計画を出す
-python3 sf_campaign.py --config campaign_<name>.yaml              # 実行
-python3 sf_campaign.py --config campaign_<name>.yaml --status     # 進捗と課題の集計
-```
-
-| オプション | 用途 |
+| スクリプト | 何をするか |
 |---|---|
-| `--days DAY...` / `--until DAY` | 処理する日を絞る / この日で止める |
-| `--from-step STEP` | その日の指定段から再開する |
-| `--redo DAY[:STEP]` | **出力があっても作り直す**（`fetch_jma_weather.py` には `--force` を渡す） |
-| `--skip-setup` | 区間定義・ベースライン決めを飛ばし、設定で与えた区間を使う |
-| `--stop-on-fail` | 1 日が失敗したら止める（既定は `failed` と記録して翌日へ進む） |
-| `--allow-identity-change` | 同一性（地図版・Autoware 版・車両）の変化で止めない |
-| `--workspace` / `--no-lock` / `--slow-step-min` | 作業ディレクトリの指定 / `flock` を使わない / 遅い段とみなす分数 |
+| [`sf_extract_run.py`](sf_extract_run.py) | **Stage 1**。bag から区間ごとの通過を切り出して `passes.csv` と `trace.csv.gz` を書く。`--pose-source` で pose の出どころを明示できる |
+| [`sf_aggregate_run.py`](sf_aggregate_run.py) | **Stage 2**。`passes.csv` を長さ加重して走行代表値 `x̂_run` を出し `run.json` に書く |
+| [`sf_sigma_run.py`](sf_sigma_run.py) | ベースラインの凍結（`--write-baseline`）と σ̂_run / c(N) / 必要 N の評価。exit 0 = 完了条件を満たした / 1 = まだ / 2 = 同じ母集団でない |
+| [`sf_decide.py`](sf_decide.py) | **Stage 3**。判定・提案 patch・適用・台帳・レポート。終了コードは 0 `none` / 1 `proposed` / 2 入力不正 / 3 `escalated` / 4 `blocked` |
+| [`sf_campaign.py`](sf_campaign.py) | 数カ月分を 1 日ずつ無人で処理する。設定は [`campaign_example.yaml`](campaign_example.yaml)（キーの意味はファイル自身に書いてある） |
+| [`sf_verify_v6_v8.py`](sf_verify_v6_v8.py) | V6（ティック集計とのクロスチェック）と V8（欠損への頑健性） |
+| [`sfagg/`](sfagg/) | 上記が共有する実装。`bagio`（bag 読み出し）/ `observable`（観測量）/ `sections` / `aggregate` / `stats` / `decide` / `ledger` / `proposal` / `report` / `config`（fingerprint）/ `campaign` |
 
-**設定は `campaign_<name>.yaml`**（バージョン管理する）。Mobility Observer の URL をそのまま
-書けば `project_id` / `vehicle_ids` / `webauto_environment_ids` / 期間が埋まる。キーの意味は
-[campaign_example.yaml](campaign_example.yaml) 自身に全部書いてある。
+### 区間の選定（Stage A / B）
 
-**作業ディレクトリは `results/campaigns/<name>/` に閉じる。** `sections/`・`baseline/`・
-`runs/<group>/`・`ledger/`・`reports/`・`policy.yaml`・`state.json`・`issues.jsonl`・
-`campaign_report.md` を内包する自己完結ワークスペースで、**既存の `results/` には一切触らない**
-（万一混ざっても `pose_source` が fatal なので fingerprint が割れて止まる）。
-
-## 1 日の 9 ステップ
-
-順序そのものが仕様で、`sfagg/campaign.py` の `DAY_STEPS` が唯一の定義。
-
-| # | 段 | 中身 |
-|---|---|---|
-| 1 | `weather` | **処理の前に**取る。路面判定は 48 h 遡るので 2 日前から。失敗したら `weather_missing` として記録し、その日は「不明」扱い（判定群に入れない） |
-| 2 | `download` | `log-file search` → `pull-filtered-rosbag`。**単位は走行（録画セッション）**で、要求は本数ではなく非圧縮サイズの合計で切る |
-| 3 | `extract` | Stage 1。全群の sections で回し、通過のあった群に置く（`run_id` は `MMDD_hhmmss`） |
-| 4 | `aggregate` | Stage 2 |
-| 5 | `road` | `phase_c_weather_join.py --write-road-state` |
-| 6 | `sigma` | 群ごとに `sf_sigma_run.py`。ベースライン凍結前は skip |
-| 7 | `decide` | `sf_decide.py`。**dry-run 固定**（`--apply` は持たせない。`proposed` が出たら `--emit-proposal` の結果を保存するだけ） |
-| 8 | `report` | `campaign_report.md` に 1 日 1 行 |
-| 9 | `cleanup` | `keep_bags: false` なら bag を消す（passes / trace は残るので後から再集計できる） |
-
-**冪等**。同じコマンドで再実行すると全ステップ skip する。**`state.json` を消しても出力を見て
-skip する**（state は記録であって真実ではない）。SIGTERM / SIGINT は `KeyboardInterrupt` に
-寄せてあるので、kill しても lock と state が残り、同じコマンドで続きから通る。
-
-## 課題は `issues.jsonl` に構造化して残す
-
-`{day, step, kind, detail}`。**kind は `sfagg/campaign.py` の `ISSUE_KINDS` に定数で固定**されていて、
-**知らない kind を書こうとすると例外になる**（`--status` の集計表から漏れるのを防ぐため）。
-
-| 系統 | kind |
+| スクリプト | 何をするか |
 |---|---|
-| 取得・読み出し | `download_fail` / `bag_unreadable` / `missing_topic` / `no_loop_run` / `disk_low` |
-| 走行単位の分割 | `split_missing` / `session_clipped` / `bag_time_gap` / `oversize_split` |
-| 期間を通じた同一性 | `identity_change` / `vehicle_id_changed` / `map_version_mismatch` / `fingerprint_split` |
-| 処理・判定 | `step_fail` / `slow_step` / `weather_missing` / `no_sections` / `baseline_pending` / `blocked_reason` |
-| 構成変更の間接的な証人 | `regress_gap_band` |
+| [`extract_sf_measurement_sections.py`](extract_sf_measurement_sections.py) | **Stage A**。LL2 地図だけで候補区間を切る（A1〜A10）。`--sweep` で閾値スイープ表、`--validate` で座標系と勾配計算の検算。**新しい地図では必ず `--validate` を回す** |
+| [`rescore_sf_sections_arc.py`](rescore_sf_sections_arc.py) | **Stage B**。実走ログで候補を採点して確定区間を決める。`--pass-report` が全候補 × 走行の合否 CSV を出す（**棄却区間の内訳はここにしか残らない**） |
+| [`score_sf_measurement_sections.py`](score_sf_measurement_sections.py) | 旧 Stage B（セル統計での採点）。現行は `rescore_*` を使う |
+| [`sf_route_cells.py`](sf_route_cells.py) | bag から `--validate` 用のセル CSV を作る |
+| [`check_route_coverage.py`](check_route_coverage.py) | `nav_sat_fix` だけで周回外の走行を外す。**原本 mcap のまま読める**（31 GB が 1.8 秒）ので、1 本 8〜13 分のリプレイの**前**に使う |
 
-**期間を通じた同一性**は初日の値を `identity_baseline.json` に凍結して毎日比べる。監視するのは
-`area_map_version_id` / `autoware_version` / `catalog_id` / `environment_id` / `vehicle_id` の 5 つ。
-**`firmware_release_id` は監視しない** —— 実測で日ごとに変わるので、入れると毎日課題が出て
-本物の変化が埋もれる（記録はする）。
+### 切り分け・感度解析
 
-## 読むときの注意 3 点
-
-- **webauto の `environment_id` と `sfagg` の `environment_id` は全くの別物。** 前者は走行サイト
-  （お台場・羽田など）、後者は LL2 の `degenerate_area`（トンネル内/外。Stage 1 の `env_all_zero`
-  ゲート）。設定とコードでは前者を `webauto_environment_id` と明示的に書き分けている。
-- **`observed_gates` を Phase B〜D と並べるときは同じ量ではない。** 実機のノードは NDT 安定性
-  チェックを使っていないが、手元の replay は有効な状態で回していた（上の [§pose の出どころ](#pose-の出どころposesource-は-fatal)）。
-  キャンペーンが記録するのは**実機のゲート**で、測りたいのは実機なのでこれ自体は正しい方向。
-- **毎日の判定は多重検定になる。** 同じ母集団に毎日判定を当てると偽の `proposed` が出やすい。
-  キャンペーンの結果としては「誤提案が何回出たか」を数えること。
-
-## 残っている制限
-
-- **群の自動決定は未実装。** `campaign.yaml` の `bootstrap.groups` に手書きが要る（無いと区間定義段で
-  止まり、理由を課題に出す）
-- **webauto を叩く経路（`download`）は実データで未検証。** argv の組み立てと JSON の読み取りは
-  テストで固定したが、実際の検索・取得は短期間の実走で確かめる
-- **区間の bbox 絞り込みは `sections.yaml` に緯度経度がある場合だけ効く。** 無ければ 1 日分すべてを
-  取る（安全側）
-- **PCD 地図の変更は検知できない。** `area_map_version_id` は LL2 を含む版 ID なので「PCD が
-  変わったか」を直接は表さず、**生 bag に PCD は入っていないので bag だけからは原理的に判定できない**。
-  版が変わっても測定は止めず記録して続ける方針なので、**PCD が実際に変わっていれば x̂ の系統差が
-  摩耗と区別できない**。日ごとの `area_map_version_id` の記録が後から切り分ける唯一の材料になる
-
----
-
-# 窓依存性の感度解析 — `sf_window_sensitivity.py`
-
-`sf_extract_run.py` の `trace.csv.gz` から**窓を切り直して** x̂ / σ_run の窓依存を出す。
-**bag は要らない**（trace が窓の中の pose / vel / imu / ndt を持っているため）。
-
-doc §16 の実装。発端は「同一車線の入れ子の窓だけで平均 x̂ が 0.120% 動く」（doc §15.3）。
-
-## 何が分かったか — 窓依存は端点の縦オフセット差である
-
-pose に**場所固定の縦オフセット** `e` が乗っていると、pose 列の弧長は増分の和なので
-`e` は**両端だけに残る**（テレスコープする）:
-
-```
-d_arc   = D_true + (e(s_hi) - e(s_lo))
-d_wheel = D_true / x_true
-=>  x_hat = x_true * (1 + Delta_e / D)
-```
-
-`e` は場所固定（走行間のペア相関 0.50〜0.65、再現成分 rms 3.2〜3.8 cm）なので、
-**走行を積んでも消えないバイアス**である。`ndt_long` と符合する（corr +0.63〜+0.83）ので、
-「折れ線の弧長が局所的に短い」という地図側の説明は落ちる。帰属（pose 側か車輪側か）は
-切り分けていないが、補正式はどちらでも同じ。
-
-### 帰結 — 効くのは `ΣD` ではなく `D√S`
-
-| | 値 |
+| スクリプト | 何をするか |
 |---|---|
-| x̂ の「窓くじ」1σ = `sqrt(2)*e_rms/(D*sqrt(S))` | SW（120+75 m）**0.034%** / NE（80 m）**0.067%** |
-| 0.02% に収める条件 | **`D*sqrt(S) >= 247 m`** |
-| NE の σ_run 0.0303% の正体 | **まるごと端点ノイズ**。走行間の真のばらつきは 0.020% 以下 |
-| 差分測定（ベースライン比較） | **`Delta_e/D` は窓に固定された定数なので完全に相殺する** |
+| [`sf_window_sensitivity.py`](sf_window_sensitivity.py) | `trace.csv.gz` から窓を切り直して x̂ / σ_run の窓依存を出す（**bag は要らない**）。9 モード（`selfcheck` / `profile` / `trim` / `slide` / `pair` / `width` / `offset` / `estimator` / `groupest`）。**判定に使う数字が要るときは `groupest`** |
+| [`sf_delta_identity.py`](sf_delta_identity.py) | δ（pose と `velocity_status` の stamp 相対オフセット ≈ 46 ms）がどちら側の量かを切り分ける。4 モード（`stamp` / `lag` / `gnss` / `accuracy`） |
+| [`fetch_jma_weather.py`](fetch_jma_weather.py) | 気象庁から取得日ぶんの毎時データを落とす。路面判定が 48 h 遡るので**2 日前から**取り、当日ぶんはアメダス JSON で埋める |
+| [`phase_c_weather_join.py`](phase_c_weather_join.py) | 気象データを各走行の中央時刻に当て、路面状態（乾 / 要注意 / ウェット / 雨中）を判定する。`--write-road-state` が Stage 3 の入力になる |
 
-**つまり「SF が変わったか」は判定できるが、「SF はいくつか」はこのルートでは言えない。**
-`sections_geometry_sha256` を fatal 材料に置いている設計はこれの回避であり、形式的な厳しさではない。
+### Phase C の調査用（使い捨てではないが、現行の判定経路には入らない）
 
-> 導出（テレスコープ・$D\sqrt{S}$ の閾値・窓くじの実測）は
-> [σ_run 実施記録](../docs/localization/sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md)
-> §16、推定量の比較は同 §18。
+| スクリプト | 何を見たか |
+|---|---|
+| [`phase_c_speed_dependency.py`](phase_c_speed_dependency.py) | 日効果が車速依存で説明できるか（**棄却**。説明率 −14〜+3%） |
+| [`phase_c_day_qc.py`](phase_c_day_qc.py) | 取得日 1 日ぶんの `run.json` を QC 観点で 1 行にまとめる |
+| [`phase_c_lat_corr_by_day.py`](phase_c_lat_corr_by_day.py) | 区間 × 日の r(x̂, 横位置)。雨中を除いて引き直す |
+| [`phase_c_lat_slope_by_section.py`](phase_c_lat_slope_by_section.py) | 横位置依存が `sf_101` 固有か NE 全体か（**区間固有**。走査用の区間は測定区間ではない） |
+| [`phase_c_nbase_recheck.py`](phase_c_nbase_recheck.py) | 07-21 を 07-23 に合流して $N_{base}$ を上げてよいかの試算 |
+| [`phase_c_within_day_sigma.py`](phase_c_within_day_sigma.py) | 日内 σ_run と必要 N の再試算 |
+| [`phase_c_ndt_lat_stratify.py`](phase_c_ndt_lat_stratify.py) | 横位置依存が NDT の収束品質で説明できるか（`/diagnostics` を読むので ROS 2 が要る） |
+| [`phase_c_ex_ne0721.py`](phase_c_ex_ne0721.py) | 07-21 NE の浮きの分解 |
+| [`phase_c_acquire_day.sh`](phase_c_acquire_day.sh) / [`phase_b_process_replay_list.sh`](phase_b_process_replay_list.sh) | リプレイ経路で取得日 1 日を通す。手順は [OPERATIONS.md](OPERATIONS.md#取得日-1-日を通す--phase_c_acquire_daysh) |
+| [`reprocess_delta_model.sh`](reprocess_delta_model.sh) | δ の当て方を変えたときの 70 本の再処理 |
 
-## σ_run の中身 — 判定に使ってよいが、物理量としては読めない
+## 壊れる操作
 
-```
-sigma_run ~= (3.8cm / (D*sqrt(S)))  (+)  delta*sd(dv/D)  (+)  sigma_vehicle
-              端点ノイズ                交通項(SW固有)      < 0.02%
-```
+母集団・ベースライン・観測量の同一性を壊すもの。**運用で毎回守ることは
+[OPERATIONS.md](OPERATIONS.md#1-毎回守ること守らないと母集団が壊れる)** にある。
 
-- **判定入力としては正しい。** σ_run に乗る成分とベースライン差分で消えない成分が一致している
-- **「車両の走行間ばらつき」としては読めない。** 実測のほぼ全部が端点ノイズ
-- **`runs_needed` を単一の値として読まない。** 同じ区間・同じ 7 走行で窓位置を 2 m 刻みで振ると
-  **3, 4, 5, ..., 132, None** と跳ぶ（25 窓中 9 窓が None）。σ_eff の下限が 0.02% を跨ぐ所に
-  不連続があり、そこに窓くじが直撃するため
-- **効くレバーの順**: (1) `D*sqrt(S)` を伸ばす (2) δ 補正 (3) 推定量の作り替え (4) N を積む。
-  **N は一番弱い**（`N->inf` でも `sigma_run/sqrt(N_base)` の床）。**(1) は実施不能と確定**
-  （2026-09-10。ルートを伸ばす手が無い）ので、残ったのは (2)+(3) の観測量への昇格だけ
-
-### `--mode estimator` — 現行は実質「両端 2 点」の推定量
-
-分子 `d_arc` は窓の公称スパンにほぼ等しいので、揺れは分母の**両端 2 点**だけから入る。
-
-**推定量の比較を窓 1 つでやってはいけない。** σ_run は窓位置で 3.5 倍振れるので、窓 1 つだと
-(b)/(a) 比が 0.30〜1.38 とばらばらに出る。`--stride` で位置を振った平均で見ること。
-
-**このモードは区間ごとの `sd_run` しか出さず、`--delta-ms` も受け取らない。** 判定に効くのは
-長さ加重した走行代表値の σ_run なので、**`--mode groupest` を使うこと**。
-
-### `--mode groupest` — 群レベルで δ × 推定量を同時に当てる
-
-判定に使う数字そのもの（長さ加重の x̂_run の σ_run と `runs_needed`）を、**群まるごとの窓を
-平行移動しながら**出す（= 窓位置掃引）。詰め掃引だと窓が入れ子になって相関するので、平行移動を既定にした。
-
-```bash
-python3 sf_window_sensitivity.py results/runs/runs_sw53 --mode groupest --stride 2 \
-    --deltas-ms=-,45.9,52 \
-    --estimators endpoint,regress,regress_arc,endavg_arc,gls_arc,theilsen,nointercept_arc
-python3 sf_window_sensitivity.py runs --mode groupest --stride 2 --min-n 2 \
-    --deltas-ms=-,45.9 --estimators endpoint,regress_arc,regress   # odaiba_rinkai (N=2)
-```
-
-**δ と推定量は代替関係にない。** δ=45.9 ms・11 窓の σ_run 中央値 / 有限になった窓の数で、
-`endpoint`（現行）は SW 0.0526% / 3-11・NE 0.0638% / 3-11、**`regress_arc` は SW 0.0292% / 11-11・
-NE 0.0325% / 11-11 で最良かつ一貫** → これを採る。`theilsen` は利得なし、`gls_arc` は OLS に負け、
-`nointercept_arc` は明確に悪化する。**SW は δ が無いと 0/11 窓、NE は回帰が無いと 3/11 窓で、
-両方入れて初めて両群が判定可能。** 効いたのは σ_run の値より**窓くじの消滅**のほう。
-
-分子の流儀が 2 つある話（`arc` と `proj`、バイアスであって分散ではない）は上の
-[§`passes.csv` の 4 推定量](#分子の流儀は-2-つありこれは分散ではなくバイアスの話)と同じ。
-
-> **GLS は効かない。** `Σ = (1-g)exp(-|Δs|/λ) + g I` を λ 1〜300 m × nugget 0.02〜0.5 で掃引しても
-> OLS に一度も勝たない。非再現成分は Δs=2 m で実質白色なので、頭打ちの理由は自己相関ではなく
-> **共線性**（`e(s)` のうち `s` に線形な成分は「x が違う」ことと区別できずフィットに吸収される）。
-> 重み付けでは原理的に取れない。
-
-> **`k_end` は地図固有。** odaiba_shinagawa は 3.55〜3.75 cm、odaiba_rinkai は 1.2〜2.3 cm。
-> **窓くじを固定 3.5 cm で見積もるとルートによって 3 倍外す。** σ_perp は `trace.csv.gz` から
-> 1 走行で測れる。odaiba_rinkai（`D*sqrt(S)`=445）ではどの推定量でも `runs_needed` = 1 なので
-> **推定量の作り替えは何も買わない** —— レバー 3 の価値は `D*sqrt(S)` と pose ノイズの両方に依存する。
-
-## 使い方
-
-```bash
-D=results/runs/runs_ne_old1     # sf_extract_run.py の出力ディレクトリ
-
-# 再構成の忠実度（元の窓 vs trace 再構成）。**最初にこれを見る**
-python3 sf_window_sensitivity.py $D --mode selfcheck
-
-# 縦オフセット e(s) の復元と走行間再現性 → 場所固定かノイズかの判定
-python3 sf_window_sensitivity.py $D --sections sf_057 --mode offset --step 2
-
-# 窓長掃引 (W を振る)。W*sd_pos が一定なら 1/D スケーリングと整合
-python3 sf_window_sensitivity.py $D --sections sf_057 --mode width --stride 5
-
-# 推定量の比較（区間ごと。(a)端点2点[現行] / (b)全pose回帰 / (c)両端平均）
-python3 sf_window_sensitivity.py $D --sections sf_057 --mode estimator --stride 5
-
-# 窓位置掃引で δ × 推定量（**判定に使う数字はこちら**）
-python3 sf_window_sensitivity.py $D --mode groupest --stride 2 --deltas-ms=-,45.9 \
-    --estimators endpoint,regress_arc,regress
-
-# 局所 x̂ プロファイル（**素朴に「場所ごとの SF」と読まないこと。下記の注意**）
-python3 sf_window_sensitivity.py $D --sections sf_057 --mode profile --bin 20
-
-# 詰め掃引 (両端 / 片端を詰める。群まるごと。長さ加重で x̂_run を作る)
-python3 sf_window_sensitivity.py $D --mode trim --side both --trims 1,2,3,5,10,20 -o trim.csv
-python3 sf_window_sensitivity.py $D --mode slide --width 40 --stride 10 -o slide.csv
-
-# 2 つの窓を直接比較（入れ子窓の差の追試）
-python3 sf_window_sensitivity.py $D --mode pair --pair-a 0.5,134.5 --pair-b 30.5,109.5
-
-# δ 補正を x̂ に当てた状態で見る（QC。判定用の値ではない）
-python3 sf_window_sensitivity.py $D --mode width --delta-ms 45.9
-```
-
-窓の確定は `sfagg.sections._window_from_block` の手順を再実装しているが、
-**観測量は `sfagg.observable` の関数（`arc_length` / `integrate_velocity` / `velocity_at`）を
-import して共有している。** 分母の流儀を書き写すと気づけないズレが入るため。
-
-## 注意 3 点
-
-### 1. 元の窓そのものは再現できない（`--mode selfcheck` がその床を出す）
-
-trace は**窓の中だけ**を持つので、元の窓 `[0.5, L-0.5]` の端点補間に使われた
-**窓の外側の pose 2 本が無い**。実測で `|Δx̂|` 中央値 0.025〜0.029%（平均はほぼ 0 で、
-出ているのは走行ごとのばらつき）。
-
-内側に 1 pose 間隔（10 Hz × 10 m/s = 1.0 m）以上詰めた窓は anchor が揃うので**手順まで同一**に
-なる。`--margin`（既定 1.5 m）を土台の内側に置いているので、**グリッド上の窓はすべて
-同一手順で作られる**。既定は 10 m/s 前提なので、低速区間ではもっと小さくて足りる。
-
-入れ子の外側から内側の本番値を再現する検証は通っている（`sf_057` を `sf_101` の窓に
-切り直して `|Δ|` 中央値 **0.0014%**、σ_run 0.0301% vs 本番 0.0305%）。
-
-### 2. `--mode profile` の値を「場所ごとの SF」と読んではいけない
-
-20 m ビンの局所 x̂ はレンジ 1.07% で振れるが、**グリッドを 1.5 m ずらすだけでビン値が
-最大 0.34% 動く**（ビン平均の SE 0.076% の 4 倍）。20 m 窓の x̂ は中身より端点で決まっている。
-機構を見るなら `--mode offset`、量を見るなら `--mode width` を使う。
-
-### 3. `sd_run` の分解は**相対残差**で解くこと
-
-`sd_run(W)^2 = sigma_inf^2 + (k/W)^2` を二乗の絶対残差で解くと、W の小さい側
-（sd が 5 倍大きい）だけで決まって `sigma_inf` が過大に出る。実際それで NE に 0.0312% の
-床が見えたが、相対残差で解くと**純 1/D（`sigma_inf` = 0）が残差 5.3% で当たる**。
-ツールは相対残差で解き、`sigma_inf` の上限は「当てはまりが 1.5 倍悪化する手前」で出している。
+- **区間集合・窓・δ・地図を変えたら `config_fingerprint` が割れる。** それが正しい挙動で、
+  割れたベースラインは使えない。閾値を触る（A4、B8b、`--rollup rate`、`--b3-mode gate` …）のは
+  すべて「区間集合の変更」として同じ扱いになる
+- **δ は構成の属性で、CLI からは渡せない。** `sections.yaml` の `meta.aggregation.delta_ms` に置く。
+  `sf_aggregate_run.py --delta-ms` は廃止した（観測量に昇格した後も残すと**二重に当たる**）。
+  感度解析は `sf_window_sensitivity.py --deltas-ms`。**既定値は置かない** —— δ は
+  ルート・車両ごとの定数なので、変わったら `sf_delta_identity.py lag` で測り直す
+- **生 bag と replay を混ぜない。** 同じ走行でも 80 m 窓で x̂ が 0.11% 違う。`pose_source` が
+  `FATAL_KEYS` に入っているので自動で割れるが、割れたら別母集団として扱うこと
+- **旧 `passes.csv` は読めない（意図的）。** Phase A 前のものは `x_hat_regress_arc` が無いので
+  exit 2 になる。再抽出すること
+- **1 走行が複数ファイルに分かれていたら `--bag id=a.mcap,b.mcap` と渡す。** 別々の走行として
+  渡すと、ファイル境界をまたぐ通過が両方で「通過なし」になる
+- **A4 を 1 m 上げると使える長さは 2 m 減る**（停止地物の前後から引かれるため）。地物を足すと
+  長さだけ削れて改善しないので、変えるなら比較表を作り直すこと
+- **`--mode profile` の局所 x̂ を「場所ごとの SF」と読んではいけない。** グリッドを 1.5 m ずらす
+  だけでビン値が最大 0.34% 動く。推定量の比較も窓 1 つでやってはいけない（σ_run は窓位置で
+  3.5 倍振れる）
+- **`phase_c_acquire_day.sh` に `nohup` / `setsid` を付けない。** `ros2 bag play` の標準入力が
+  `/dev/tty` なので、制御端末を切り離すと再生が始まらないまま 60 秒で終わる
 
 ## 既知の制限
 
-- **1/D の検定力は「土台の長さ」次第。** 土台 129 m の `sf_057` で `W*sd_pos` のばらつき 12%、
-  74 m の `sf_101` では窓が 3〜11 個しか取れず検定に使えない（33% と出る）。
-  **長い区間が無いと窓依存の測定そのものができない**
-- **`--mode slide` / `width` は 1 区間ずつ回す前提。** 複数区間を渡すと各区間で独立に
-  滑らせるので、群の x̂ としては読めない。群まるごと見るのは `--mode trim`
-- **`e` の帰属は未了**（上記）。`e_rms` がこの地図・この NDT 設定に固有の値かも未確認
-- **パスは `--pass-idx` 0 のみ**（既定）。1 走行で同じ区間を複数回通る運行には未対応
+- **A8 は隣接車線を弾かない。** 並行車線の等価クラス宣言（`parallel_group`）は実装済だが、
+  `lane_change` タグによる除外は未実装。代表の選択は Stage B の B8b が受けている
+- **1 区間あたり 1 パスしか取らない**（`rescore_sf_sections_arc.py` は最長の連続塊、
+  `sf_window_sensitivity.py` は `--pass-idx 0`）。同じ区間を 1 走行で複数回通る運行では取りこぼす
+- **σ_run は判定入力としては正しいが、物理量としては読めない。** 実測のほぼ全部が端点ノイズで、
+  `runs_needed` は窓位置を 2 m 刻みで振ると 3, 4, 5, …, 132, None と跳ぶ。単一の値として読まないこと
+- **`k_end` は地図固有**（odaiba_shinagawa 3.55〜3.75 cm / odaiba_rinkai 1.2〜2.3 cm）。
+  窓くじを固定値で見積もるとルートによって 3 倍外す
+- **δ の帰属は 63〜100% が車両側までしか絞れていない。** $L_{imu}$ が唯一の未知量で、
+  `/sensing/imu/from_can_bus` を記録すれば閉じる
+- **キャンペーンは δ を 45.9 ms で凍結して回すが、対象期間中に車両 ID が切り替わる**
+  （2026-08-24 → 08-25、重なり 0 日）。上の「δ は構成の属性」の規則と衝突していて、
+  08-24 を挟んだ x̂ の系統差は車両の違いか δ のずれか切り分けられない
+- **キャンペーンの群の自動決定は未実装**（`bootstrap.groups` に手書きが要る）。
+  **webauto を叩く経路は実データで未検証**
+- **PCD 地図の変更は検知できない。** `area_map_version_id` は LL2 を含む版 ID で PCD の変化を
+  直接は表さず、**生 bag に PCD は入っていないので bag だけからは原理的に判定できない**
 
----
+## 資料
 
-# δ の正体の切り分け — `sf_delta_identity.py`
-
-`pose` と `velocity_status` のタイムスタンプ相対オフセット δ ≈ 46 ms（doc §7）が
-**どちら側の量なのか**を決める。doc §17 の実装（§15.8 の項目 B / 項目 E）。
-
-用語: 信号 X が header stamp $t$ で報告する値が物理的には時刻 $t - L_X$ のものであるとき、
-$L_X$ を**未計上の遅れ**と呼ぶ（$L>0$ = 報告が古い）。この言葉で
-$\delta = L_{wheel} - L_{pose}$ であり、
-
-- **H1** stamp のずれ（車両側）: $L_{wheel} \approx +46$ ms, $L_{pose} \approx 0$
-- **H2** pose パイプラインの実効リード: $L_{wheel} \approx 0$, $L_{pose} \approx -46$ ms
-
-## 何が分かったか — 車両側の stamp のずれ（H1）
-
-$$L_{pose} \in [-18.4,\,0]\ \text{ms}, \quad L_{wheel} \in [31.5,\,49.9]\ \text{ms}
-\quad\Longrightarrow\quad \textbf{δ の 63〜100\% が車両側}$$
-
-決め手は**構造的な 2 つの不等式**で、これがデータの片側を閉じる。
-
-| | 根拠 |
+| 資料 | 内容 |
 |---|---|
-| $L_{wheel} > 0$, $L_{imu} > 0$ | `velocity_status` の stamp は **SocketCAN を読んだ時刻**。`socket_can_receiver` → `j6_can_interface`（`stamp = msg->header.stamp`）→ `j6_interface`（`current_velocity_.header.stamp = msg->stamp`）と素通しで、**測定時刻はチェーンのどこにも無い。** IMU も同じ経路 |
-| $L_{pose} \leq 0$ | pose stamp は **LiDAR 自身の時計によるスキャン開始時刻**（実測: `pkt0 − header = 0.00 ms`）。歪み補正が読む `time_stamp` は `std::uint32_t` なので**点の時刻は header 以降にしかならない** |
-
-> 導出と全実測値は
-> [σ_run 実施記録](../docs/localization/sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md) §17.0〜§17.10。
-
-## 使い方
-
-```bash
-# stamp の付け方の監査 — 原本 bag (26 GB mcap) を開く唯一のモード。60 s 窓で 6 秒
-python3 sf_delta_identity.py stamp --run 113252
-python3 sf_delta_identity.py stamp --run 113252 --t0 0 --dur 0     # 全走行。2 分
-
-# IMU を第 3 の時計にしたラグ推定 (14 走行で 40 秒)
-python3 sf_delta_identity.py lag --runs all
-python3 sf_delta_identity.py lag --runs all --vmin 6               # doc §7.3 と同条件寄り
-python3 sf_delta_identity.py lag --runs 113252,114350 --shift-pose-ms 30   # 符号規約の検証
-
-# GNSS のエポック位相を絶対基準にした裏取り
-python3 sf_delta_identity.py gnss --vmin 4 --cell 10
-
-# δ の確度要件 (到達限界 c(inf) = 0.049% を越えない δ の範囲)
-python3 sf_delta_identity.py accuracy
-```
-
-## 読みどころ 4 点
-
-1. **`stamp` モードは原本 bag でしか意味を持たない。** リプレイ bag は sim time なので `t_recv` が
-   `/clock` 駆動になり、`t_recv - t_stamp` が「stamp の付け方」を反映しない。原本
-   （`final_merged/*.mcap`）を見ること。**log−stamp ≈ 0 は「遅れが未計上」の印**で、LiDAR だけが
-   「スキャン幅 + 1.6 ms」になる（= LiDAR 自身の時計による測定時刻）。
-2. **ラグ推定は窓積分どうしで突き合わせること。** 低レート側（pose、10 Hz）は箱平均なので、
-   点ごとの回帰だとフィルタ不整合で一次のバイアスが乗る。**区間積分を同じ区間の積分に当てる**と消える。
-3. **gain 列が健全性のチェックになっている。** pose の yaw 差 vs IMU $\omega_z$ が 1.000、
-   pose の弧長 vs 車輪速が 0.9922〜0.9963 なら健全。`heading_rate` vs IMU $\omega_z$ の 1.088 と
-   $dv_{wheel}/dt$ vs IMU $a_x$ の 0.889 は**不合格**（後者の残り 11% は路面勾配）。
-   **gain が 1 から離れているチャンネルの $\tau$ は読んではいけない** —— 勾配は場所固定で速度と
-   交絡するので、加速度チャンネルは $\tau$ が格子端まで走る。
-4. **`heading_rate` はヨーレートセンサではない。** `j6_interface` の `onM2Status` が
-   $v\tan(\text{steer})/4.76$ で作る**運動学推定**で、車体のヨー応答に対して先行する。
-   同じ経路で分かったこと: **`longitudinal_velocity` の実質更新周期は 20 ms（50 Hz）**
-   —— `velocity_status` は 100 Hz 出ているが、バースト内 0.49 ms の 2 通は 99.9% 同値。
-
-## 既知の制限
-
-- **$L_{imu}$ を測っていない。** 唯一の未知量で、収支の幅（$L_{pose}$ の 18.4 ms）が
-  そのままこれ。`/sensing/imu/from_can_bus`（`socket_can_receiver` の出力）を記録すれば閉じる
-- **`gnss` モードの系統誤差の床は ±25 ms。** 横方向差の対照が 0 にならない（+25.7 ms 相当）。
-  マルチパスが場所と速度の両方に相関しているため、セルを細かくしても消えない
-- **1 車両・1 日・1 構成。** δ の値は車両依存（この車両は x2 / `j6_interface`）。
-  **転用できるのは値ではなく「stamp の付け方を監査する」手順のほう**
-- **δ の速度依存を分離していない。** `--vmin` 3 → 6 で 49.9 → 44.9 ms と動くが、
-  VCU 側フィルタの速度依存なのか窓の取り方なのかは分からない
-- **走行 ID と bag のパスがハードコード**（`BASE` / `SW` / `NE`）。別データセットでは書き換えが必要
-
----
-
-# 車速依存の切り分け — `phase_c_speed_dependency.py`
-
-Phase C §2.1。日効果（日ごとの x̂ の差）が**車速依存の車輪 SF 非線形性**で説明できるかを、
-走行データの追加なしに判定する。入力は Phase A / Phase B の成果物 `runs_{sw,ne}53_{pa,pb}/*.passes.csv` のみ。
-
-```bash
-python3 phase_c_speed_dependency.py
-```
-
-やっていること。pass 単位の `v_mean` と `x_hat_regress_arc` を**日内で中心化**して回帰し、
-その傾きに**日ごとの平均速度差**を掛けて日効果の予測値を作り、実測との比（説明率）を出す。
-P2 棄却の走行は `*.run.json` の `p2_verdict` で自動的に外す。
-
-**結果（2026-09-15、3 日 24 走行）: 棄却。** 説明率は −14〜+3%。SW の 2 区間で日内相関の
-符号が逆（`sf_044` +0.605 / `sf_102` −0.385）で、車両の性質なら両区間で同符号のはず。
-日内で見えている速度相関は区間固有の交絡であって、車両側の機構ではない。
-詳細は [Phase C 実行計画 §2.1](../docs/localization/phase_C/phase_c_execution_plan.md)。
-
----
-
-# 毎時気象データの突き合わせ — `phase_c_weather_join.py`
-
-Phase C §2.2 / §2.3。気象庁「過去の気象データ・ダウンロード」の毎時値（羽田、CP932 の CSV）を
-**各走行の中央時刻**に当て、run 単位で気温・降水量と x̂ を突き合わせる。
-
-```bash
-python3 phase_c_weather_join.py --csv ~/Downloads/data.csv
-# 日ごとに自動取得した CSV をまとめて渡す（2026-10-07〜）
-python3 fetch_jma_weather.py --date 2026-07-30 -o results/weather/   # 07-28 00 時〜07-30 24 時
-python3 phase_c_weather_join.py --csv results/weather/jma_a0371_*.csv
-# 走行の群と glob を明示する（既定は Phase C の 4 ソース。群名は任意）
-python3 phase_c_weather_join.py --csv 'results/weather/jma_*.csv' \
-    --runs SW=results/runs/runs_sw53_p*/ --runs NE=results/runs/runs_ne53_p*/
-```
-
-`fetch_jma_weather.py` は気象庁 obsdl の POST（`risk/obsdl/show/table`）で、羽田の気温・降水量を
-**取得日の 2 日前から**取る（路面判定は 48 h 遡るため）。当日ぶんは obsdl に無いので、アメダス JSON の毎正時値で埋める
-（品質情報列 `rt`）。出力は手で落とした `data.csv` と同じ列配置。既存 65 走行の路面判定は手で落とした CSV と全件一致した。
-詳細は [キャンペーン計画](../docs/localization/campaign/campaign_automation_plan.md) の「気象データの取得」。
-
-走行の中央時刻は `*.passes.csv` の `t_entry_ns` / `t_exit_ns` の最小・最大の中点（JST）。
-気温は毎正時の線形補間、降水量は「その時刻までの 1 時間」の積算なので直前 1 / 3 / 12 時間に遡って合計する。
-出力は ① run ごとの気温・降水・x̂、② 日ごとの走行時刻の実効気温、③ 乾いた走行だけの気温係数、
-④ 乾きのみ・30 ℃ 補正した日平均、⑤ 同一日内の雨 − 乾 の差。
-
-**教訓: 気温を説明変数に使う検証は、日代表値ではなく走行時刻の毎時値を当てる。**
-日較差が 10 ℃ を超える夏季では日代表値の誤差が効果そのものと同程度になる（07-28 は日最高・最低の
-中点 25.25 ℃ に対し走行時刻の平均 28.3 ℃）。これで **Phase B の気温分析が日代表値の誤りと判明**し、
-代わりに**降雨の効果 NE −0.0931%（3.6σ）が分離**された。乾いた走行だけを残すと NE の日効果は消え、
-**SW にだけ −0.094% のステップ**が残る。実測値は
-[Phase C 中間整理 §2.1〜2.3](../docs/localization/phase_C/phase_c_interim_findings.md)。
-
----
-
-# ルート判定（リプレイ不要） — `check_route_coverage.py`
-
-`nav_sat_fix` の緯度経度だけで、その走行が測定区間 `sf_044` / `sf_102`（SW）/ `sf_101`（NE）を通るかを判定する。
-**原本 mcap のまま読める**ので、1 本 8〜13 分かかる 2 段目リプレイの**前**に周回外を外せる。
-
-```bash
-python3 check_route_coverage.py ~/rosbag_replay/x2_dev_..._20260729_090000/*/final_merged/final_merged_0.mcap
-python3 check_route_coverage.py <1 段目リプレイの db3>            # db3 でも読める
-```
-
-区間の緯度経度は、走行の pose 局所座標と `nav_sat_fix` を時刻で結び、相似変換を最小二乗で求めて逆算した（残差 RMS **0.1 m**）。
-
-| 区間 | 緯度 | 経度 |
-|---|---|---|
-| SW `sf_044` | 35.62204〜35.62261 | 139.77638〜139.77747 |
-| SW `sf_102` | 35.62102〜35.62138 | 139.77456〜139.77523 |
-| NE `sf_101` | 35.62029〜35.62095 | 139.77929〜139.77962 |
-
-**検証**: 07-28 の既知 7 本（SW 2 / NE 1 / 別ルート 4）で Stage 1 の結果と **100% 一致**。
-
-**速度**: mcap はインデックスを使って `nav_sat_fix` のチャンクだけ読むので、**31 GB の原本 mcap が 1.8 秒**。
-トピックを絞らずに `iter_messages()` を回すと全部展開してしまうので、`read_mcap()` のトピック指定は外さないこと。
-
-**実績**: 07-29 の `102347`（31 GB）を判定 → `lat 35.6234〜35.6342 / lon 139.7775〜139.7949`、
-区間への最接近は SW `sf_044` 130 m / `sf_102` 373 m / NE `sf_101` 278 m で**周回外**。07-28 の別ルートと 4 桁まで一致。
-
-**用途**: お台場の周回（lat 35.6197〜35.6268）と、東京テレポート ↔ 国際展示場の別ルート（lat 35.6232〜35.6342）は
-**緯度方向に 65 m 離れていて重なりがない**。別ルートは Stage 1 で通過 0 になり成果物を残さないので、事前に外す。
-
-# 取得日 1 日を通す — `phase_c_acquire_day.sh`
-
-ダウンロードから測定までを 6 ステップで順に流す。1 日ぶんが無人で終わる。
-
-```bash
-./phase_c_acquire_day.sh --day 20260721 --url '<Mobility Observer の検索 URL>' --rm-mcap-after-stage1
-./phase_c_acquire_day.sh --day 20260721 --from replay2          # 途中から再開
-```
-
-| ステップ | 内容 |
-|---|---|
-| `download` | `rosbag_download_filter_merge.sh` で取得 |
-| `route` | `check_route_coverage.py` で周回外を外し、1 段目の `replay_list.txt` を生成 |
-| `replay1` | `~/pilot-auto.x2` で `concatenated_only` 再生 |
-| `list2` | 1 段目の db3 を探して 2 段目の `replay_list.txt` を生成 |
-| `replay2` | `~/autoware` で `speed_scale_estimator_evaluation` 再生 |
-| `measure` | Stage 1 / Stage 2 処理、σ_run 評価、気象突き合わせ、δ QC。`REPORT.txt` に出す |
-
-**1 段目と 2 段目でワークスペースが違う**ので、再生はそれぞれサブシェルで `source` する。ワークスペースは再ビルドしない（凍結項目）。
-ステップの完了は `~/.local/state/phase_c_<DAY>/` に記録し、落ちても同じコマンドで続きから走る。やり直すときは `--from`。
-
-**`nohup` や `setsid` を付けない。** `launch_autoware.sh` は `ros2 bag play` の標準入力を `/dev/tty` から取るので、
-制御端末を切り離すと再生が始まらないまま 60 秒のタイムアウトで終わる（1 本 79 秒・記録 32 KB が症状）。
-
-`--rm-mcap-after-stage1` は 1 段目が成功した走行の原本 mcap を消す（**取り消せない**）。
-07-21 は 22 セッションで、これを付けないと容量が足りない。
-
-# 走行ごとの QC 一覧 — `phase_c_day_qc.py`
-
-取得日 1 日ぶんの `run.json` を、手順書 §4 の QC 観点で 1 行にまとめる。
-
-```bash
-python3 phase_c_day_qc.py 0721
-```
-
-P2 の採否、`config_fingerprint` の一致、δ 検算、`regress_gap` の帯内外、pose 間隔、群ごとの平均と SE を出す。
-**棄却された走行は、落ちた区間とゲートを実測値つきで並べる**（例: `sf_102: lat_off_med_m=-1.947`）。
-
-# 横位置と x̂ の日別相関 — `phase_c_lat_corr_by_day.py`
-
-Phase C 実施記録 §4.2 の「区間 × 日の r(x̂, lat_med)」表を再現し、乾いた走行だけで引き直す（C-ex §13）。
-`runs_{sw,ne}53_{pa,pb}/` の passes.csv だけを読み、区間ごとに `found == True` の全通過を使う（P2 の採否は見ない）。
-
-```bash
-python3 phase_c_lat_corr_by_day.py                                   # 現行 δ
-python3 phase_c_lat_corr_by_day.py --runs-suffix .bak-delta-endpoint  # 元の §4.2 の表を再現
-```
-
-雨中（07-28 の 15〜17 時、NE 3 本 + SW 3 本）を除いた日別 r、プール勾配、日固定効果つき勾配、07-28 の 1 本ごとの内訳を出す。
-
----
-
-# 別区間で横位置勾配が出るか — `phase_c_lat_slope_by_section.py`
-
-`sf_101` の横位置依存（+0.116 %/m、C-ex §12.1）が区間固有か NE 側全体かを見る（C-ex §16）。
-NE ルート上には Stage A 基準を満たす別区間が無いので、`extract_sf_measurement_sections.py` を緩めた基準
-（min_length 30 / min_clearance 5 / min_radius 250 / max_grade 0.02 / min_speed_limit 20）で切った候補から
-自車線で通過できる 9 区間と `sf_101` を `phase_c_latscan_sections_ne.yaml` にまとめ、Stage 1 だけを 34 本に回し直す。
-
-```bash
-# Stage 1 の再抽出（1 本 4 s。本番 results/runs/runs_ne53_{pa,pb}/ は触らない。bag は results/runs/runs_ne53_*/ の meta.json の path）
-python3 sf_extract_run.py --bag <2 段目 bag> --sections results/sections/phase_c_latscan_sections_ne.yaml     --map <lanelet2_map.osm> --run-id <run_id> -o results/runs/runs_ne53_latscan_{pa|pb} --no-ticks --no-sha256
-python3 phase_c_lat_slope_by_section.py --json results/analysis/phase_c/phase_c_lat_slope_by_section_ne_20260917.json     --fig ../docs/localization/figures/phase_c_ex_fig4_lat_slope_by_section.png
-```
-
-出すのは 5 表: A 区間ごとの勾配（プール / 日固定効果つき、日抜き、高レバレッジ抜き）、B 走行レベルの混同の検査
-（他区間の x̂ を `sf_101` の横位置で説明できるか）、C 日別 r、D 雨中 − 乾き の区間ごとの差、
-E 区間ごとの日効果（07-23 比）を SW 2 区間と並べる。**走査用の区間は測定区間ではない**（判定・ベースラインには使わない）。
-
----
-
-# 07-21 と 07-23 の再比較（$N_{base}$ と `151355` の判断材料）— `phase_c_nbase_recheck.py`
-
-δ 補正式の修正（C-ex §10）と横位置補正列（C-ex §12）を当てた値で、07-21 を 07-23 に合流させて $N_{base}$ を上げてよいか、
-`0721_151355` を判定群に残してよいかの材料を出す（C-ex §15）。`runs_{sw,ne}53_{pa,pb}/*.run.json`（P2 合格のみ）と
-気温補正のための気象庁 CSV（`phase_c_weather_join.py` と同じ）を読む。**ベースライン json は書かない**（合流は数値の試算だけ）。
-
-```bash
-python3 phase_c_nbase_recheck.py [--csv ~/Downloads/data.csv] [--wet-policy default|strict]
-```
-
-出すのは 3 表: A 07-21 対 07-23 の日平均差（列 × `151355` 込み/除く × 生値/30 ℃ 補正、日内分散の F）、
-B 合流の試算（$N_{base}$ 7 → 15 にしたときの x̂_base / s_base / c(N) / プール σ̂ / 完了条件）、
-C 日内 leave-one-out z（各走行を同日の他の走行で測り |z| ≥ 2 を列挙）。
-
----
-
-## B8b（`max_lat_offset_m`）は 2.5 m — 2026-09-17 の変更と、B8 を締めない理由
-
-`meta.aggregation.max_lat_offset_m` を **1.75 → 2.5 m** にした。B8b は精度ではなく**同一性のゲート**
-なので、隣車線の中心（約 3.5 m）と区別できる限り広げてよい（落ちていた SW `sf_102` の 4 本は
-−1.80〜−2.33 m の一定オフセットで、`sf_102` の x̂ に横位置依存は無い）。
-
-- **x̂ は動かない**が、閾値は fingerprint の材料なので digest が動く。Stage 2 を 70 本回し直して
-  ベースラインも再生成した（$\hat{x}_{base}$ 不変）。旧は `results/_backup/*-pre-b8b25`
-- **`max_lat_offset_m` は `GATE_KEYS`**（`sfagg/sections.py`）。Stage 1 の passes.csv はこの値に依らない
-- **B8（`max_lat_range_m` 3.0 m）は締めない。** 斜めの直進や緩やかな横移動は x̂ = D_arc / D_wheel を
-  汚さない（分子も分母も同じ経路を測る）。回避走行の害はヨーレート（B7）と減速（v_min / dv/D）に出る。
-  加えて 1.75 m 以下にするとベースライン 07-23 の走行が落ちる
-
-詳細は [Phase C 実施記録 §13](../docs/localization/phase_C/phase_c_execution_record.md)。
-
----
-
-# 日内 σ_run の見直しと必要 N の再試算 — `phase_c_within_day_sigma.py`
-
-Phase C 実施記録 §10.3-7 → §12。計画 §0.6 の「日内 σ_run ≈ 0.040%、必要 N 40 / 49」を、5 日（07-21 / 23 / 27 / 28 / 30）・δ 修正後の値で引き直す。
-入力は `phase_c_nbase_recheck.py` と同じ（`runs_{sw,ne}53_{pa,pb}/*.run.json` の P2 合格 + passes.csv の走行中央時刻 + 気象庁 CSV）。
-**ベースライン json も run.json も書かない。** $N_{base}$ は 7 が現行で、他の $N_{base}$ は計画 §0.6 と同じ感度の試算。
-
-```bash
-python3 phase_c_within_day_sigma.py [--csv ~/Downloads/data.csv] [--wet-policy default|strict] [--json results/analysis/phase_c/phase_c_within_day_sigma_YYYYMMDD.json]
-```
-
-群 × 列（SW: `x_hat_run` / NE: `x_hat_run`, `x_hat_run_latcorr`）× 部分集合（全走行 = `sf_sigma_run.py` の土俵 / 乾のみ = 計画 §2.4 の既定）ごとに 4 表:
-A 日ごとの n / x̄ / 日内 sd（90% CI）と 07-23 との分散比 F、
-B 日内 σ_w（一元配置の残差。5 日 / 判定 4 日、90% CI）、Bartlett の等分散検定、判定 4 日を 1 群にした sd（日効果込み）、
-C 必要 N（$N_{base}$ 7 / 10 / 14 / 21 × σ̂ の候補 {旧前提, σ_w, σ_w の CI 上限, 最悪日 sd}。**プール CI / 非プール CI（点推定）** を併記。計画 §0.6 の 40 / 49 は非プール、Phase B §7 の 36 / 45 はプール）、
-D 1 日に N 本取れたとき通るために要る σ̂_run（点推定の上限 c(N)、CI の上限 σ_pass(N) = c(N)/f_up、実測 σ_w との比、$N_{base}$→∞ の上限）と、各取得日をその物差しに当てた合否。
-
----
-
-# NDT 診断値の横位置層別 — `phase_c_ndt_lat_stratify.py`
-
-NE `sf_101` の x̂ が横位置に依存する（C-ex §5）のが NDT の収束品質の変化によるものかを、2 段目 bag の `/diagnostics` で確かめる（C-ex §14）。
-`runs_ne53_{pa,pb}/` の meta.json から 2 段目 bag を開き、`ndt_scan_matcher: scan_matching_status` のうち区間 [t_entry, t_exit] のサンプルを取る（1 本 0.5 s）。
-
-```bash
-python3 phase_c_ndt_lat_stratify.py [--no-fig] [--csv OUT.csv]
-```
-
-run ごとの TP / NVTL / 反復回数 / initial_to_result 距離 / 振動数 / 実行時間と trace の NDT 補正量、横位置 3 層の平均 ± SE、
-横位置への回帰と x̂ との偏相関、雨中と乾きの比較を出し、`phase_c_ndt_lat_ne_<日付>.csv` と `docs/localization/figures/phase_c_ex_fig3_ndt_vs_lat.png` を書く。
-`rosbag2_py` と `diagnostic_msgs`（ROS 2 環境）が要る。
-
----
-
-## 路面ウェットの判定 — `phase_c_weather_join.py --wet-policy`
-
-Phase C §2.4。降雨中だけでなく、前日などの降雨で路面が濡れている可能性が高い走行も外す。
-
-| 判定 | 条件 | `default` | `strict` |
-|---|---|---|---|
-| 雨中 | 走行時刻を含む 1 時間に降水 | 除外 | 除外 |
-| ウェット | 最終降雨（≥ 0.5 mm/h）から 6 時間未満 | 除外 | 除外 |
-| 要注意 | 48 h 積算 ≥ 15 mm かつ最終降雨から 24 時間未満 | **使う** | 除外 |
-| 乾 | 上記以外 | 使う | 使う |
-
-既定は `default`。`strict` にすると 07-27 の 12 本が落ち、**SW の乾いた走行が 2 日だけになって
-気温と日効果が完全に交絡する**（気温係数が +0.093 → +0.226 %/10℃ に跳ねる artifact）。07-27 は
-気温補正後で下振れしていないので、路面は乾いていたと読むのが自然。**`strict` は感度の確認用で、
-既定を変える根拠にはしないこと。**
+| [OPERATIONS.md](OPERATIONS.md) | **運用手順**。1 回の判定の通し、毎回守ること、`policy.yaml`、台帳、検証、取得日の処理、キャンペーンの回し方 |
+| [概要設計書](../docs/localization/design/オフライン車速SF測定ツール_概要設計書.md) | 何を作り、どこまで動いていて、何が分かったか。**理由と導出は書かない** |
+| [技術レビュー用設計書](../docs/localization/design/技術レビュー用設計書_0_目次.md) | 設計判断の導出・実測表・比較した案・変更履歴。§2 設計の骨格 / §3 システム構成 / §4 観測量と統計モデル / §5 検証と実測結果 / §6 運用設計 |
+| [キャンペーン計画](../docs/localization/campaign/campaign_automation_plan.md) | `sf_campaign.py` の設計と現状、実データ調査、残っている課題 |
+| [Phase A〜D の記録](../docs/localization/README.md) | 観測量の昇格（A）/ 走行を積む（B）/ 日効果の切り分け（C）/ 判定機構（D）の計画と実施記録 |
+| [σ_run 実施記録](../docs/localization/sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md) | 一次資料。§14 実装 #1〜#5、§16 窓依存の機構、§17 δ の正体、§18 推定量の比較 |
+
+**用語**（`c(N)` / `c(inf)` / 3 つの掃引・観測量の定義・4 推定量・`regress_gap`）は
+[技術レビュー用設計書 §4](../docs/localization/design/技術レビュー用設計書_4_観測量と統計モデル.md) にまとめてある。

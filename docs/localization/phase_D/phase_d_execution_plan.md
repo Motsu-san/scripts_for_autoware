@@ -188,7 +188,7 @@ decision:
 | **1** | **#9** `sfagg/ledger.py`（append-only CSV、`run` / `decision` 2 種）+ `sf_decide.py`（`policy.yaml` 読み込み・母集団フィルタ・判定・`action` 4 値） | 0 | 1 日 |
 | **2** | **#10** 提案 patch 生成（unified diff・`git apply` 可）+ rationale.md + `--apply`（`.bak_sf_*`・**行単位置換**・`--emit-proposal` 必須・二重補正の併記） | 1 | 0.5 日 |
 | **3** | **#11** `sfagg/report.py`（Markdown + HTML 4 図: ①走行別 $\hat{x}$ の時系列と $\hat{x}_{base}$ 帯 ②区間別 $\hat{x}$ ③$\hat\sigma$ の CI と $c(N)$ ④$\Delta$ とデッドバンド） | 1 | 1 日 |
-| **4** | **#12** 運用手順書（`track_speed_scale_factor/README.md` への追記）+ **V6**（ティック集計との差の分解）+ **V8**（①〜⑤） | 2,3 | 0.5 日 |
+| **4** | **#12** 運用手順書（`track_speed_scale_factor/OPERATIONS.md`。2026-10-08 までは README の節だった）+ **V6**（ティック集計との差の分解）+ **V8**（①〜⑤） | 2,3 | 0.5 日 |
 
 **合計 3.3 人日**（設計の見積 3.0 日 + Step 0）。Step 0〜1 が終われば §0.2 の dry-run が回る。
 
