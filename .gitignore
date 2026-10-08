@@ -226,4 +226,6 @@ track_speed_scale_factor/results/runs/
 track_speed_scale_factor/results/_backup/runs_*/
 track_speed_scale_factor/results/analysis/window_sens/
 track_speed_scale_factor/results/analysis/delta_id/
+track_speed_scale_factor/results/campaigns/
+track_speed_scale_factor/results/weather/
 track_speed_scale_factor/.pytest_cache/

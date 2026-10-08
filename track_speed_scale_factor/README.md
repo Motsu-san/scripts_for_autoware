@@ -6,7 +6,7 @@ SF の場所依存性を XY 地図上で可視化・定量化する元のツー�
 
 ## ディレクトリ構成（2026-10-07 整理）
 
-スクリプト・`sfagg/`・テスト・`policy_odaiba_shinagawa.yaml` は直下、計測・解析の出力は `results/` に置く。スクリプトは従来どおり**本ディレクトリを cwd にして**走らせる。
+スクリプト・`sfagg/`・テスト・設定の雛形（`policy_odaiba_shinagawa.yaml`・`campaign_example.yaml`）は直下、計測・解析の出力は `results/` に置く。スクリプトは従来どおり**本ディレクトリを cwd にして**走らせる。
 
 | 置き場 | 中身 | 旧パス |
 |---|---|---|
@@ -17,8 +17,10 @@ SF の場所依存性を XY 地図上で可視化・定量化する元のツー�
 | `results/analysis/window_sens/`, `delta_id/` | 窓感度・δ 同定のログ | 直下 |
 | `results/ledger/`, `results/reports/` | Stage 3 の台帳・判定ログとレポート | 直下 |
 | `results/_backup/` | 再処理前の退避（`*.bak-*`。ファイル・`runs_*` とも） | 直下 |
+| `results/weather/` | `fetch_jma_weather.py` が落とす気象 CSV（取得日ごと） | — |
+| `results/campaigns/<name>/` | キャンペーンの作業ディレクトリ。**自己完結**（区間・ベースライン・走行・台帳・レポート・`policy.yaml`・`state.json`・`issues.jsonl` を内包し、上の `results/` 直下には触らない） | — |
 
-`results/runs/`・`results/_backup/runs_*/`・`results/analysis/{window_sens,delta_id}/` は git 管理外。`docs/localization/` のパスとコマンドは新しい置き場に更新済みだが、本文中の識別子としてのファイル名（例「`runs_ne53_pb` の 31 本」）は整理前の書き方のままなので、上の表で読み替えること。
+`results/runs/`・`results/_backup/runs_*/`・`results/analysis/{window_sens,delta_id}/`・`results/campaigns/`・`results/weather/` は git 管理外。`docs/localization/` のパスとコマンドは新しい置き場に更新済みだが、本文中の識別子としてのファイル名（例「`runs_ne53_pb` の 31 本」）は整理前の書き方のままなので、上の表で読み替えること。
 
 ---
 
@@ -216,11 +218,18 @@ x_hat_s = D_arc(区間 s の通過) / ∫ v_wheel dt      （同一の時間窓�
 
 ```bash
 python3 rescore_sf_sections_arc.py <Stage A のルート限定候補>.yaml \
-    --bag run1=<...>_0.db3 --bag run2=<...>_0.db3 \
+    --bag run1=<...>_0.mcap --bag run2=<...>_0.db3 \
     --compare <現行の確定区間>.yaml -o sf_measurement_sections_v2.yaml
 ```
 
-**ROS を要求しない** — `.db3` の CDR を `sqlite3` + `struct` で直接デコードする。2 走行で 4 秒。
+**`--bag` は `.db3` / `.mcap` / bag ディレクトリ / カンマ区切りの複数チャンクを取る。**
+1 走行が複数ファイルに分かれている場合は `--bag id=a.mcap,b.mcap` と渡す（別々に渡すと
+ファイル境界をまたぐ通過が両方で「通過なし」になる）。
+
+**ROS を要求しない** — 読み出しは [`sfagg/bagio.py`](sfagg/bagio.py) に一本化されていて、
+db3 は CDR を直接デコードし、mcap は `mcap` ライブラリで読む。2 走行で 4 秒。
+生 bag に無い `ndt` は `pose_with_covariance` と `initial_pose_with_covariance` から再構成する
+（`meta.ndt_source`）。
 
 ## 走行別の合否と合格率を出す（実装 #1）
 
@@ -242,15 +251,17 @@ python3 rescore_sf_sections_arc.py <Stage A のルート限定候補>.yaml \
 
 ```bash
 python3 rescore_sf_sections_arc.py candidates.yaml --map <map.osm> \
-    --bag 113252=<...>_0.db3 ... -o out.yaml --pass-report passes.csv
+    --bag 113252=<...>_0.mcap ... -o out.yaml --pass-report passes.csv
 ```
 
 **B4 は `per_run` / `pass_rate` に入らない。** 走行平均の偏差という区間の集約量なので走行に帰属できない。
 `--b4-mode gate` で B4 だけが落ちた区間は「合格 7/7 なのに `NG:B4`」として表に出る。
 
-**`config_fingerprint` は動かない。** 追加したのは記録だけで、fatal 材料の `geometry_sha256` /
-`weights_sha256` / `aggregation` は不変（実測で一致を確認）。動くのは warn 側の
-`sections_sha256`（ファイル hash）だけで、これは `sfagg/config.py` が意図的に warn に置いている。
+**`config_fingerprint` は動かない。** 追加したのは記録だけで、fatal 材料は不変（実測で一致を確認）。
+動くのは warn 側の `sections_file_sha256`（ファイル hash）だけで、これは `sfagg/config.py` が
+意図的に warn に置いている。fatal 材料は現在 8 つ（[`sfagg/config.py`](sfagg/config.py) の `FATAL_KEYS`）:
+`sections_geometry_sha256` / `map_sha256` / `weights_sha256` / `section_ids` / `total_length_m` /
+`aggregation` / `environment` / `pose_source`。
 
 ## なぜ採点し直すのか
 
@@ -515,6 +526,7 @@ python3 score_sf_measurement_sections.py /tmp/a.yaml $C --coverage-bias
 - **σ_run（走行間再現性）はこのツールでは測れない。** 必要パス数の算出はランダム成分のみで、積載・タイヤ温度など走行共通のオフセットは別途 S2-1 で実測する必要がある。
 - **`rescore_sf_sections_arc.py` の `env_all_zero` は `environment_id` トピックで判定している。** LL2 の `degenerate_area` からの点-多角形判定（実測で不一致 0 件）への置き換えは実装 #1b。どちらで採点したかは `meta.stage_b_env_source` に記録される。
 - **`rescore_sf_sections_arc.py` は 1 区間あたり 1 パスしか取らない**（最長の連続塊）。同じ区間を 1 走行で複数回通る運行では取りこぼす。実装 #3（`sf_extract_run.py`）で複数パスに対応する。
+- **読み出しは `sfagg.bagio` に一本化した**（2026-10-07）。db3 だけでなく mcap が読め、生 bag の `ndt` は再構成され、分割 bag をまとめて 1 走行として読める。並びは**記録時刻順ではなくメッセージの stamp 順**になった（`np.interp` / `np.searchsorted` が昇順を前提にするため。QoS の詰まりで記録順と stamp 順が食い違う bag では以前のほうが誤っていた）。
 
 ---
 
@@ -643,6 +655,26 @@ meta:
 読み込みの時点で exit 2 になる。**観測量が違うものを混ぜないための構造的な歯止め**で、
 `config_fingerprint` の break と合わせて二重になっている。再抽出すること。
 
+## pose の出どころ（`pose_source`）は fatal
+
+生 bag（車両が録った本番 NDT pose）と replay bag（手元のリプレイが出した pose）は、
+**同じ走行でも 80 m 窓で $\hat{x}$ が 0.11% 違う**。混ぜられないので `pose_source` を
+`FATAL_KEYS` に入れてある（2026-10-07）。
+
+- 値は `replay`（既定）/ `vehicle_raw`。Stage 1 が bag から推定し、`--pose-source` で明示もできる
+- **既定 `replay` のときはキーごと省く**ので、Phase A〜D の既存 317 本の digest は 1 つも動かない
+- Stage 2 は Stage 1 の記録から引き継ぐ（`--no-meta` では引き継げず warn が出る）
+- 割れたときは `explain_groups()` が `[fatal] pose_source: None != 'vehicle_raw'` と名指しする
+
+**生 bag には `ndt`（`initial_to_result_relative_pose`）が無い**ので、`pose_with_covariance` と
+`initial_pose_with_covariance` から再構成する。stamp が完全一致した組だけを使い、補間はしない。
+記録されていればそちらを使う。結果は `meta.ndt_source` ∈ {`recorded`, `reconstructed`, `absent`}。
+
+> **実機と replay で NDT 安定性チェックの設定が逆**: 実機のノードは無効、手元の replay は有効。
+> $\hat{x}$ には効かない（Stage 1 は `debug_info` を使わない）が、**V6 のクロスチェックには効く**。
+> replay で取った V6 の結果は実機のノードの挙動を代表していない。詳細は
+> [キャンペーン計画](../docs/localization/campaign/campaign_automation_plan.md)。
+
 ## Stage B（区間採点）とは観測量が違う
 
 `rescore_sf_sections_arc.py` は**端点推定量のまま**で、Phase A では触っていない。
@@ -666,6 +698,7 @@ S=results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml      # 群ごと�
 python3 check_route_coverage.py --bag <bag> --sections $S
 
 # (2) Stage 1（bag → passes.csv）。**--map と --vehicle-param は必須**
+#     生 bag を読むときは --pose-source vehicle_raw（既定 auto は bag から推定する）
 python3 sf_extract_run.py --bag <bag> --sections $S --map $M \
     --vehicle-param <車載の vehicle_velocity_converter.param.yaml> \
     -o results/runs/runs_sw53_pb --run-id <MMDD_hhmmss>
@@ -697,6 +730,7 @@ python3 sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger results/ledg
 | 1 | **同じ向き・同じ経路**を走る | 往復混在は P2 の前提を壊す（設計 未決事項 4） |
 | 2 | **降雨中・直後は解析から除外**（`--road-state`） | 雨中込みでは点推定でも完了条件を通らない（Phase C §14.1） |
 | 3 | 構成（地図・区間 yaml・δ・ワークスペース）を**凍結** | `config_fingerprint` が割れ、ベースラインが使えなくなる |
+| 3b | **pose の出どころを混ぜない**（生 bag と replay） | 同じ走行でも 80 m 窓で 0.11% 違う。`pose_source` が fatal なので自動で割れるが、割れたら別母集団として扱う |
 | 4 | **N は複数日で積む**（現行区間で 20 本前後・3〜4 取得日） | 1 日 8 本では c(8)=0.0386% で σ̂ 0.044% が通らず `blocked` |
 | 5 | Stage 1 に **`--vehicle-param` を必ず渡す** | `applied_global_sf` が空になり、`G_old` を台帳から復元できない。既存 70 本は空のままで、適用値が同じことは mtime と bag 時刻の突き合わせでしか示せていない（Phase D 実施記録 §7.4）|
 | 6 | `--apply` は**提案をレビューしてから** | `--emit-proposal` なしの `--apply` はツールが拒否する |
@@ -1217,6 +1251,9 @@ python3 phase_c_weather_join.py --csv ~/Downloads/data.csv
 # 日ごとに自動取得した CSV をまとめて渡す（2026-10-07〜）
 python3 fetch_jma_weather.py --date 2026-07-30 -o results/weather/   # 07-28 00 時〜07-30 24 時
 python3 phase_c_weather_join.py --csv results/weather/jma_a0371_*.csv
+# 走行の群と glob を明示する（既定は Phase C の 4 ソース。群名は任意）
+python3 phase_c_weather_join.py --csv 'results/weather/jma_*.csv' \
+    --runs SW=results/runs/runs_sw53_p*/ --runs NE=results/runs/runs_ne53_p*/
 ```
 
 `fetch_jma_weather.py` は気象庁 obsdl の POST（`risk/obsdl/show/table`）で、羽田の気温・降水量を
