@@ -1,0 +1,984 @@
+<svg host="65bd71144e" xmlns="http://www.w3.org/2000/svg" style="background: transparent; background-color: transparent; color-scheme: light dark;" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="962px" height="432px" viewBox="0 0 962 432" content="&lt;mxfile&gt;&lt;diagram id=&quot;meas41&quot; name=&quot;4.1 何を測っているか&quot;&gt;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&lt;/diagram&gt;&lt;/mxfile&gt;">
+    <defs/>
+    <g>
+        <g data-cell-id="0">
+            <g data-cell-id="1">
+                <g data-cell-id="RRiFYF8nUTBQ80i_YHS0-2">
+                    <g transform="translate(0.5,0.5)">
+                        <path d="M 186.71 106.5 L 187 258.5" fill="none" stroke="#888888" stroke-miterlimit="10" stroke-dasharray="3 3" pointer-events="stroke" style="stroke: light-dark(rgb(136, 136, 136), rgb(120, 120, 120));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c2">
+                    <g>
+                        <rect x="132" y="-0.5" width="760" height="22" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe center; width: 1px; height: 1px; padding-top: 11px; margin-left: 512px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: center; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 14px; font-family: Helvetica; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; font-weight: bold; white-space: nowrap; ">
+                                                測定区間 s（地図上に固定。長さ L = 110〜215 m）
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="512" y="15" fill="#1f1f1f" font-family="Helvetica" font-size="14px" text-anchor="middle" font-weight="bold" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    測定区間 s（地図上に固定。長さ L = 110〜215 m）
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c3">
+                    <g>
+                        <path d="M 157 40.5 L 867 40.5" fill="none" stroke="#1f1f1f" stroke-width="4" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c4">
+                    <g>
+                        <ellipse cx="157" cy="40.5" rx="7" ry="7" fill="#1f1f1f" stroke="#1f1f1f" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210)); stroke: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c5">
+                    <g>
+                        <ellipse cx="867" cy="40.5" rx="7" ry="7" fill="#1f1f1f" stroke="#1f1f1f" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210)); stroke: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c6">
+                    <g>
+                        <rect x="63" y="30" width="80" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-end; width: 1px; height: 1px; padding-top: 41px; margin-left: 141px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: right; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                entry
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="141" y="44" fill="#1f1f1f" font-family="Helvetica" font-size="13px" text-anchor="end" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    entry
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c7">
+                    <g>
+                        <rect x="881" y="30" width="80" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 41px; margin-left: 883px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                exit
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="883" y="44" fill="#1f1f1f" font-family="Helvetica" font-size="13px" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    exit
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c8">
+                    <g transform="translate(0.5,0.5)">
+                        <path d="M 157 50.5 L 157 288.5" fill="none" stroke="#888888" stroke-miterlimit="10" stroke-dasharray="3 3" pointer-events="stroke" style="stroke: light-dark(rgb(136, 136, 136), rgb(120, 120, 120));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c9">
+                    <g transform="translate(0.5,0.5)">
+                        <path d="M 867 50.5 L 867 288.5" fill="none" stroke="#888888" stroke-miterlimit="10" stroke-dasharray="3 3" pointer-events="stroke" style="stroke: light-dark(rgb(136, 136, 136), rgb(120, 120, 120));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c10">
+                    <g>
+                        <rect x="-1" y="81" width="140" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 92px; margin-left: 1px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #3f6fb5; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#3f6fb5, #6e97d4); line-height: 1.2; pointer-events: all; font-weight: bold; white-space: nowrap; ">
+                                                NDT pose
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="1" y="95" fill="#3f6fb5" font-family="Helvetica" font-size="13px" font-weight="bold" style="fill: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));">
+                                    NDT pose
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c11">
+                    <g>
+                        <rect x="-1" y="99.5" width="140" height="20" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 110px; margin-left: 1px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #3f6fb5; ">
+                                            <div style="display: inline-block; font-size: 12px; font-family: Helvetica; color: light-dark(#3f6fb5, #6e97d4); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                （分子）10 Hz
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="1" y="113" fill="#3f6fb5" font-family="Helvetica" font-size="12px" style="fill: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));">
+                                    （分子）10 Hz
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c12">
+                    <g>
+                        <path d="M 157 100.5 L 187 100.5" fill="none" stroke="#3f6fb5" stroke-width="1.5" stroke-miterlimit="10" stroke-dasharray="4.5 4.5" pointer-events="stroke" style="stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c13">
+                    <g>
+                        <path d="M 853 100.5 L 867 100.5" fill="none" stroke="#3f6fb5" stroke-width="1.5" stroke-miterlimit="10" stroke-dasharray="4.5 4.5" pointer-events="stroke" style="stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c14">
+                    <g>
+                        <path d="M 187 100.5 L 853 100.5" fill="none" stroke="#3f6fb5" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c15">
+                    <g>
+                        <ellipse cx="187" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c16">
+                    <g>
+                        <ellipse cx="261" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c17">
+                    <g>
+                        <ellipse cx="335" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c18">
+                    <g>
+                        <ellipse cx="409" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c19">
+                    <g>
+                        <ellipse cx="483" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c20">
+                    <g>
+                        <ellipse cx="557" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c21">
+                    <g>
+                        <ellipse cx="631" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c22">
+                    <g>
+                        <ellipse cx="705" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c23">
+                    <g>
+                        <ellipse cx="779" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c24">
+                    <g>
+                        <ellipse cx="853" cy="100.5" rx="6" ry="6" fill="#ffffff" stroke="#3f6fb5" stroke-width="1.5" pointer-events="all" style="fill: light-dark(rgb(255, 255, 255), rgb(18, 18, 18)); stroke: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c25">
+                    <g>
+                        <rect x="193" y="120" width="760" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 131px; margin-left: 195px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #3f6fb5; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#3f6fb5, #6e97d4); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                D
+                                                <sub>
+                                                    pose
+                                                </sub>
+                                                = Σ‖p
+                                                <sub>
+                                                    k+1
+                                                </sub>
+                                                − p
+                                                <sub>
+                                                    k
+                                                </sub>
+                                                ‖ …… 車両が実際に描いた経路の弧長
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="195" y="134" fill="#3f6fb5" font-family="Helvetica" font-size="13px" style="fill: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));">
+                                    Dpose = Σ‖pk+1 − pk‖ …… 車両が実際に描いた経路の弧長
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c26">
+                    <g>
+                        <rect x="193" y="141" width="760" height="20" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 151px; margin-left: 195px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #3f6fb5; ">
+                                            <div style="display: inline-block; font-size: 12px; font-family: Helvetica; color: light-dark(#3f6fb5, #6e97d4); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                （端の破線部は区間境界まで補間。t
+                                                <sub>
+                                                    entry
+                                                </sub>
+                                                / t
+                                                <sub>
+                                                    exit
+                                                </sub>
+                                                もここで決まる）
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="195" y="155" fill="#3f6fb5" font-family="Helvetica" font-size="12px" style="fill: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));">
+                                    （端の破線部は区間境界まで補間。tentry / texit もここで決まる）
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c27">
+                    <g transform="translate(0.5,0.5)">
+                        <path d="M 195.54 193.5 L 845.46 193.21" fill="none" stroke="#1f1f1f" stroke-width="1.2" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));"/>
+                        <path d="M 188.34 193.5 L 195.54 189.9 L 195.54 197.1 Z" fill="#1f1f1f" stroke="#1f1f1f" stroke-width="1.2" stroke-miterlimit="10" pointer-events="all" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210)); stroke: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));"/>
+                        <path d="M 852.66 193.21 L 845.46 196.81 L 845.46 189.61 Z" fill="#1f1f1f" stroke="#1f1f1f" stroke-width="1.2" stroke-miterlimit="10" pointer-events="all" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210)); stroke: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c28">
+                    <g>
+                        <rect x="132" y="170" width="760" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe center; width: 1px; height: 1px; padding-top: 181px; margin-left: 512px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: center; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; font-weight: bold; white-space: nowrap; ">
+                                                同一の時間窓 [t
+                                                <sub>
+                                                    entry
+                                                </sub>
+                                                , t
+                                                <sub>
+                                                    exit
+                                                </sub>
+                                                ]
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="512" y="184" fill="#1f1f1f" font-family="Helvetica" font-size="13px" text-anchor="middle" font-weight="bold" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    同一の時間窓 [tentry, texit]
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c29">
+                    <g>
+                        <rect x="-1" y="219" width="140" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 230px; margin-left: 1px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #c77800; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#c77800, #bc7811); line-height: 1.2; pointer-events: all; font-weight: bold; white-space: nowrap; ">
+                                                車輪速
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="1" y="233" fill="#c77800" font-family="Helvetica" font-size="13px" font-weight="bold" style="fill: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));">
+                                    車輪速
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c30">
+                    <g>
+                        <rect x="-1" y="237.5" width="140" height="20" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 248px; margin-left: 1px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #c77800; ">
+                                            <div style="display: inline-block; font-size: 12px; font-family: Helvetica; color: light-dark(#c77800, #bc7811); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                （分母）100 Hz
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="1" y="251" fill="#c77800" font-family="Helvetica" font-size="12px" style="fill: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));">
+                                    （分母）100 Hz
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c34">
+                    <g>
+                        <path d="M 192 228.5 L 192 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c35">
+                    <g>
+                        <path d="M 202 228.5 L 202 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c36">
+                    <g>
+                        <path d="M 212 228.5 L 212 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c37">
+                    <g>
+                        <path d="M 222 228.5 L 222 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c38">
+                    <g>
+                        <path d="M 232 228.5 L 232 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c39">
+                    <g>
+                        <path d="M 242 228.5 L 242 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c40">
+                    <g>
+                        <path d="M 252 228.5 L 252 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c41">
+                    <g>
+                        <path d="M 262 228.5 L 262 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c42">
+                    <g>
+                        <path d="M 272 228.5 L 272 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c43">
+                    <g>
+                        <path d="M 282 228.5 L 282 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c44">
+                    <g>
+                        <path d="M 292 228.5 L 292 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c45">
+                    <g>
+                        <path d="M 302 228.5 L 302 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c46">
+                    <g>
+                        <path d="M 312 228.5 L 312 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c47">
+                    <g>
+                        <path d="M 322 228.5 L 322 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c48">
+                    <g>
+                        <path d="M 332 228.5 L 332 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c49">
+                    <g>
+                        <path d="M 342 228.5 L 342 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c50">
+                    <g>
+                        <path d="M 352 228.5 L 352 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c51">
+                    <g>
+                        <path d="M 362 228.5 L 362 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c52">
+                    <g>
+                        <path d="M 372 228.5 L 372 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c53">
+                    <g>
+                        <path d="M 382 228.5 L 382 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c54">
+                    <g>
+                        <path d="M 392 228.5 L 392 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c55">
+                    <g>
+                        <path d="M 402 228.5 L 402 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c56">
+                    <g>
+                        <path d="M 412 228.5 L 412 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c57">
+                    <g>
+                        <path d="M 422 228.5 L 422 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c58">
+                    <g>
+                        <path d="M 432 228.5 L 432 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c59">
+                    <g>
+                        <path d="M 442 228.5 L 442 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c60">
+                    <g>
+                        <path d="M 452 228.5 L 452 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c61">
+                    <g>
+                        <path d="M 462 228.5 L 462 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c62">
+                    <g>
+                        <path d="M 472 228.5 L 472 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c63">
+                    <g>
+                        <path d="M 482 228.5 L 482 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c64">
+                    <g>
+                        <path d="M 492 228.5 L 492 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c65">
+                    <g>
+                        <path d="M 502 228.5 L 502 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c66">
+                    <g>
+                        <path d="M 512 228.5 L 512 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c67">
+                    <g>
+                        <path d="M 522 228.5 L 522 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c68">
+                    <g>
+                        <path d="M 532 228.5 L 532 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c69">
+                    <g>
+                        <path d="M 542 228.5 L 542 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c70">
+                    <g>
+                        <path d="M 552 228.5 L 552 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c71">
+                    <g>
+                        <path d="M 562 228.5 L 562 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c72">
+                    <g>
+                        <path d="M 572 228.5 L 572 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c73">
+                    <g>
+                        <path d="M 582 228.5 L 582 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c74">
+                    <g>
+                        <path d="M 592 228.5 L 592 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c75">
+                    <g>
+                        <path d="M 602 228.5 L 602 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c76">
+                    <g>
+                        <path d="M 612 228.5 L 612 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c77">
+                    <g>
+                        <path d="M 622 228.5 L 622 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c78">
+                    <g>
+                        <path d="M 632 228.5 L 632 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c79">
+                    <g>
+                        <path d="M 642 228.5 L 642 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c80">
+                    <g>
+                        <path d="M 652 228.5 L 652 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c81">
+                    <g>
+                        <path d="M 662 228.5 L 662 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c82">
+                    <g>
+                        <path d="M 672 228.5 L 672 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c83">
+                    <g>
+                        <path d="M 682 228.5 L 682 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c84">
+                    <g>
+                        <path d="M 692 228.5 L 692 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c85">
+                    <g>
+                        <path d="M 702 228.5 L 702 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c86">
+                    <g>
+                        <path d="M 712 228.5 L 712 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c87">
+                    <g>
+                        <path d="M 722 228.5 L 722 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c88">
+                    <g>
+                        <path d="M 732 228.5 L 732 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c89">
+                    <g>
+                        <path d="M 742 228.5 L 742 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c90">
+                    <g>
+                        <path d="M 752 228.5 L 752 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c91">
+                    <g>
+                        <path d="M 762 228.5 L 762 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c92">
+                    <g>
+                        <path d="M 772 228.5 L 772 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c93">
+                    <g>
+                        <path d="M 782 228.5 L 782 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c94">
+                    <g>
+                        <path d="M 792 228.5 L 792 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c95">
+                    <g>
+                        <path d="M 802 228.5 L 802 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c96">
+                    <g>
+                        <path d="M 812 228.5 L 812 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c97">
+                    <g>
+                        <path d="M 822 228.5 L 822 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c98">
+                    <g>
+                        <path d="M 832 228.5 L 832 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c99">
+                    <g>
+                        <path d="M 842 228.5 L 842 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c100">
+                    <g>
+                        <path d="M 852 228.5 L 852 248.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c102">
+                    <g>
+                        <rect x="167" y="260" width="760" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 271px; margin-left: 169px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #c77800; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#c77800, #bc7811); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                D
+                                                <sub>
+                                                    wheel
+                                                </sub>
+                                                = ∫ v
+                                                <sub>
+                                                    wheel
+                                                </sub>
+                                                dt（台形則）…… 車輪が「走った」と報告した距離
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="169" y="274" fill="#c77800" font-family="Helvetica" font-size="13px" style="fill: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));">
+                                    Dwheel = ∫ vwheel dt（台形則）…… 車輪が「走った」と報告した距離
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c103">
+                    <g>
+                        <rect x="305" y="332.5" width="48" height="32" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 349px; margin-left: 307px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 24px; font-family: 'Times New Roman'; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                x
+                                                <sub>
+                                                    s
+                                                </sub>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="307" y="356" fill="#1f1f1f" font-family="'Times New Roman'" font-size="24px" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    xs
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c104">
+                    <g>
+                        <rect x="299" y="327.22" width="24" height="22.4" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe center; width: 1px; height: 1px; padding-top: 338px; margin-left: 311px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: center; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 14.399999999999999px; font-family: Helvetica; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                ^
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="311" y="343" fill="#1f1f1f" font-family="Helvetica" font-size="14px" text-anchor="middle" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    ^
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c105">
+                    <g>
+                        <rect x="312" y="333.5" width="30" height="30" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-end; width: 1px; height: 1px; padding-top: 349px; margin-left: 340px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: right; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 22px; font-family: 'Times New Roman'; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                =
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="340" y="355" fill="#1f1f1f" font-family="'Times New Roman'" font-size="22px" text-anchor="end" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    =
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c106">
+                    <g>
+                        <rect x="337" y="319" width="300" height="23" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe center; width: 1px; height: 1px; padding-top: 331px; margin-left: 487px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: center; color: #3f6fb5; ">
+                                            <div style="display: inline-block; font-size: 15px; font-family: Helvetica; color: light-dark(#3f6fb5, #6e97d4); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                D
+                                                <sub>
+                                                    pose
+                                                </sub>
+                                                （NDT が見た距離）
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="487" y="335" fill="#3f6fb5" font-family="Helvetica" font-size="15px" text-anchor="middle" style="fill: light-dark(rgb(63, 111, 181), rgb(110, 151, 212));">
+                                    Dpose（NDT が見た距離）
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c107">
+                    <g>
+                        <path d="M 362 348.5 L 612 348.5" fill="none" stroke="#1f1f1f" stroke-width="1.5" stroke-miterlimit="10" pointer-events="stroke" style="stroke: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));"/>
+                    </g>
+                </g>
+                <g data-cell-id="c108">
+                    <g>
+                        <rect x="337" y="355" width="300" height="23" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe center; width: 1px; height: 1px; padding-top: 367px; margin-left: 487px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: center; color: #c77800; ">
+                                            <div style="display: inline-block; font-size: 15px; font-family: Helvetica; color: light-dark(#c77800, #bc7811); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                D
+                                                <sub>
+                                                    wheel
+                                                </sub>
+                                                （車輪が報告した距離）
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="487" y="371" fill="#c77800" font-family="Helvetica" font-size="15px" text-anchor="middle" style="fill: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));">
+                                    Dwheel（車輪が報告した距離）
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c109">
+                    <g>
+                        <rect x="647" y="338" width="220" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 349px; margin-left: 649px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                区間 1 通過 = 1 サンプル
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="649" y="352" fill="#1f1f1f" font-family="Helvetica" font-size="13px" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    区間 1 通過 = 1 サンプル
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c110">
+                    <g>
+                        <rect x="139" y="405.5" width="36" height="26" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 419px; margin-left: 141px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 18px; font-family: 'Times New Roman'; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                x
+                                                <sub>
+                                                    s
+                                                </sub>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="141" y="424" fill="#1f1f1f" font-family="'Times New Roman'" font-size="18px" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    xs
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c111">
+                    <g>
+                        <rect x="134.5" y="401.54" width="18" height="18.8" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe center; width: 1px; height: 1px; padding-top: 411px; margin-left: 144px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: center; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 10.799999999999999px; font-family: Helvetica; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                ^
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="144" y="414" fill="#1f1f1f" font-family="Helvetica" font-size="11px" text-anchor="middle" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    ^
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="c112">
+                    <g>
+                        <rect x="162" y="408" width="700" height="21" fill="none" stroke="none" pointer-events="all"/>
+                    </g>
+                    <g>
+                        <g>
+                            <switch>
+                                <foreignObject style="overflow: visible; text-align: left;" pointer-events="none" width="100%" height="100%" requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility">
+                                    <div xmlns="http://www.w3.org/1999/xhtml" style="display: flex; align-items: unsafe center; justify-content: unsafe flex-start; width: 1px; height: 1px; padding-top: 419px; margin-left: 164px;">
+                                        <div style="box-sizing: border-box; font-size: 0; text-align: left; color: #1f1f1f; ">
+                                            <div style="display: inline-block; font-size: 13px; font-family: Helvetica; color: light-dark(#1f1f1f, #d2d2d2); line-height: 1.2; pointer-events: all; white-space: nowrap; ">
+                                                &lt; 1 なら車輪は NDT（地図）が見た距離より長く走ったと報告している（＝ SF を下げる方向）
+                                            </div>
+                                        </div>
+                                    </div>
+                                </foreignObject>
+                                <text x="164" y="422" fill="#1f1f1f" font-family="Helvetica" font-size="13px" style="fill: light-dark(rgb(31, 31, 31), rgb(210, 210, 210));">
+                                    &lt; 1 なら車輪は NDT（地図）が見た距離より長く走ったと報告している（＝ SF を下げる方向）
+                                </text>
+                            </switch>
+                        </g>
+                    </g>
+                </g>
+                <g data-cell-id="RRiFYF8nUTBQ80i_YHS0-1">
+                    <g transform="translate(0.5,0.5)">
+                        <path d="M 853.71 106.5 L 853.71 258.5" fill="none" stroke="#888888" stroke-miterlimit="10" stroke-dasharray="3 3" pointer-events="stroke" style="stroke: light-dark(rgb(136, 136, 136), rgb(120, 120, 120));"/>
+                    </g>
+                </g>
+                <g data-cell-id="RRiFYF8nUTBQ80i_YHS0-3">
+                    <g>
+                        <path d="M 157 240 L 187 240" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" stroke-dasharray="4.5 4.5" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+                <g data-cell-id="RRiFYF8nUTBQ80i_YHS0-4">
+                    <g>
+                        <path d="M 854 238.5 L 867 238.5" fill="none" stroke="#c77800" stroke-width="1.5" stroke-miterlimit="10" stroke-dasharray="4.5 4.5" pointer-events="stroke" style="stroke: light-dark(rgb(199, 120, 0), rgb(188, 120, 17));"/>
+                    </g>
+                </g>
+            </g>
+        </g>
+    </g>
+    <switch>
+        <g requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility"/>
+        <a transform="translate(0,-5)" xlink:href="https://www.drawio.com/doc/faq/svg-export-text-problems" target="_blank">
+            <text text-anchor="middle" font-size="10px" x="50%" y="100%">
+                Text is not SVG - cannot display
+            </text>
+        </a>
+    </switch>
+</svg>

@@ -4,8 +4,8 @@
 **時系列で 2 つの取り組み**に分かれる。
 
 > **パスの表記** — 資料中の `src/...` で始まるコード参照は Autoware ワークスペース（`~/autoware`）起点のパス。
-> それ以外の相対リンク・`speed_scale_place_dependency/` などは本リポジトリ起点。
-> 解析ツール本体は本リポジトリの [`speed_scale_place_dependency/`](../../speed_scale_place_dependency/README.md)。
+> それ以外の相対リンク・`track_speed_scale_factor/` などは本リポジトリ起点。
+> 解析ツール本体は本リポジトリの [`track_speed_scale_factor/`](../../track_speed_scale_factor/README.md)（固定区間での SF 測定・判定）と [`analyze_speed_scale_place_dependency/`](../../analyze_speed_scale_place_dependency/README.md)（場所依存性の可視化・定量化）。2026-10-07 に旧 `speed_scale_place_dependency/` から改名・分割した。
 
 | フォルダ | 取り組み | 時期 |
 |---|---|---|
@@ -15,6 +15,7 @@
 | [`phase_B/`](phase_B/) | 同・**Phase B**（走行を積んで CI 上限で示す。**07-27 / 07-28 の 2 日分を処理し、目的未達で打ち切り**） | 2026-09-14 〜 2026-09-15 |
 | [`phase_C/`](phase_C/) | 同・**Phase C**（日をまたいだ $\sigma_{vehicle}$。**07-30 / 07-21 を処理し、SW のステップは可逆と確定。Phase D には進まず、07-21 NE の再調査（C-ex）を実施**） | 2026-09-15 〜 |
 | [`phase_D/`](phase_D/) | 同・**Phase D**（判定機構の実装と運用移行。**#9〜#12 実装済、V6 / V8 / V9〜V11 合格。実機への適用は未実施**） | 2026-09-17 〜 |
+| [`campaign/`](campaign/campaign_automation_plan.md) | 数カ月分の rosbag を日次で自動処理するキャンペーン（実車での自動起動を見据えた動作検証と課題出し）。**計画段階** | 2026-10-07 〜 |
 | [`tools/`](tools/) | 解析スクリプト・PlotJuggler レイアウト | — |
 | [`figures/`](figures/) | 報告資料・検討資料で使う図 | — |
 
@@ -120,4 +121,4 @@
 | [σ_run の中身と改善余地](sigma_run/verify_speed_scale_estimator/sigma_run_composition_and_improvement.md) | 「σ_run はまともに求められているのか」の分解と改善レバー |
 | [並行車線の扱い（A8 / B8b）](sigma_run/verify_speed_scale_estimator/speed_scale_estimator_parallel_lane_handling.md) | 測定区間における並行車線の扱いの**現行結論** |
 
-> 解析ツール本体は本リポジトリの `speed_scale_place_dependency/`。
+> 解析ツール本体は本リポジトリの `track_speed_scale_factor/`。
