@@ -207,7 +207,7 @@ gyro_odometer → ekf_localizer
 ## 全体構成
 
 ```
-~/scripts_for_autoware/speed_scale_place_dependency/     ← 既存 4 スクリプトと同居
+~/scripts_for_autoware/track_speed_scale_factor/     ← 既存 4 スクリプトと同居
 ├── sfagg/                          【新規パッケージ】
 │   ├── bagio.py        ★ROS 依存はこのファイルだけ
 │   ├── sections.py     Section / load_sections / project_to_polyline / 通過区間の切り出し
@@ -759,7 +759,7 @@ sf_decide.py ... --emit-proposal --apply      # レビュー後、明示的に�
 ## 結論：区間集合は変わらない。確定 9 区間をそのまま使う
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 M=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/lanelet2_map.osm
 S=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml
 
@@ -867,7 +867,7 @@ B7 / B8 は P2（走行採否）と同じ閾値にした。区間採点と走行
 
 | 種別 | パス |
 |---|---|
-| 再採点ツール | `~/scripts_for_autoware/speed_scale_place_dependency/rescore_sf_sections_arc.py` |
+| 再採点ツール | `~/scripts_for_autoware/track_speed_scale_factor/rescore_sf_sections_arc.py` |
 | 区間定義（**反映済み**） | `~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml` |
 | 反映前のバックアップ | 同ディレクトリ `sf_measurement_sections.yaml.bak_arc_rescore_20260904_094158` |
 
@@ -904,7 +904,7 @@ sections_sha256               : 634c37e8bc2450d6346a901032f33e438d833e331a2386df
 
 # 実装 #1 の結果（2026-09-04）
 
-`~/scripts_for_autoware/speed_scale_place_dependency/sfagg/bagio.py`（914 行）。
+`~/scripts_for_autoware/track_speed_scale_factor/sfagg/bagio.py`（914 行）。
 `rescore_sf_sections_arc.py` の読み出し部を素形に、Stage 1 が要る **必須 4 + 任意 2** トピックを
 まとめて扱えるようにした。自己テスト `test_sfagg_bagio.py`（合成 .db3、ROS も実 bag も不要、34 チェック）付き。
 
@@ -1051,13 +1051,13 @@ python3 test_sfagg_bagio.py                     # 自己テスト 34 件（ROS �
 
 # 実装 #1b の結果（2026-09-04）
 
-`~/scripts_for_autoware/speed_scale_place_dependency/sfagg/environment.py`（687 行）。
+`~/scripts_for_autoware/track_speed_scale_factor/sfagg/environment.py`（687 行）。
 自己テスト `test_sfagg_environment.py`（合成 osm、ROS も実地図も実 bag も不要、61 チェック）付き。
 
 ## 結論：V5b 合格。`environment_id` トピックへの依存を切った
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 M=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/lanelet2_map.osm
 
 python3 -m sfagg.environment $M --verify run1=<bag1> --verify run2=<bag2>
@@ -1190,7 +1190,7 @@ sfenv.verify_against_topic(envmap, run)   # V5b。run は bagio.RunData
 
 # 実装 #2 の結果（2026-09-04）
 
-`~/scripts_for_autoware/speed_scale_place_dependency/sfagg/sections.py`（817 行）。
+`~/scripts_for_autoware/track_speed_scale_factor/sfagg/sections.py`（817 行）。
 自己テスト `test_sfagg_sections.py`（合成 sections.yaml + 合成 pose 列、ROS も実地図も実 bag も不要、
 65 チェック）と、載せ替えの回帰テスト `test_score_sections_regression.py`（14 チェック）付き。
 
@@ -1371,7 +1371,7 @@ python3 test_score_sections_regression.py \
 既存 2 走行（`sf_map.csv` と同一）で、載せ替え前のコピーと現行を同じ引数で流した。
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 M=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/lanelet2_map.osm
 S=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml
 
@@ -1478,7 +1478,7 @@ python3 -m sfagg.sections $S --bag <run1> --all-passes     # 4.1 秒 / pose 22,6
 
 # 実装 #3 の結果（2026-09-04）
 
-`~/scripts_for_autoware/speed_scale_place_dependency/sfagg/observable.py`（654 行）と
+`~/scripts_for_autoware/track_speed_scale_factor/sfagg/observable.py`（654 行）と
 Stage 1 の `sf_extract_run.py`（387 行）。自己テスト `test_sfagg_observable.py`
 （合成 pose / 車輪速、ROS も実 bag も不要、58 チェック）と、実 bag 2 走行の検証
 `test_sfagg_observable_real.py`（V1/V2/V3/V5/V5c、23 チェック、13 秒）付き。
@@ -1486,7 +1486,7 @@ Stage 1 の `sf_extract_run.py`（387 行）。自己テスト `test_sfagg_obser
 ## 結論：V1 / V2 / V5 / V5c 合格。V3 だけ **判定基準のほうが誤っていた**
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 S=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml
 
 # Stage 1（1 走行 5.5 秒。うち 1.5 秒が bag の sha256）
@@ -1715,7 +1715,7 @@ sfobs.PASSES_COLUMNS, sfobs.TRACE_COLUMNS
 ## 結論：V4 全項目合格。未決事項 1b（車線変更の棄却閾値）が解消した
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 S=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml
 
 # 自己テスト（ROS も実 bag も不要。75 チェック）
@@ -1919,7 +1919,7 @@ sfpq.PathQcParams(grid_step_m=1.0, warn_lat_diff_m=0.5, min_overlap_frac=0.5)
 
 # 実装 #5 の結果（2026-09-04）
 
-`~/scripts_for_autoware/speed_scale_place_dependency/sfagg/debug_info.py`（919 行）。
+`~/scripts_for_autoware/track_speed_scale_factor/sfagg/debug_info.py`（919 行）。
 自己テスト `test_sfagg_debug_info.py`（合成文字列のみ、ROS も実 bag も不要、93 チェック）と、
 実 bag 2 走行の検証 `test_sfagg_debug_info_real.py`（R1〜R8、30 チェック、3 秒）付き。
 Stage 1（`sf_extract_run.py`）に組み込み、`meta.json` の 4 項目と `ticks.csv.gz` を埋めた。
@@ -1927,7 +1927,7 @@ Stage 1（`sf_extract_run.py`）に組み込み、`meta.json` の 4 項目と `t
 ## 結論：パーサは実データを取りこぼさない。**そして棄却理由の読み方が 1 つ変わった**
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 Y=~/autoware/src/universe/autoware_universe/sensing/autoware_speed_scale_estimator/config/speed_scale_estimator.yaml
 S=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml
 
@@ -2181,7 +2181,7 @@ sfdbg.TICKS_COLUMNS, sfdbg.NODE_REASONS, sfdbg.GATE_ORDER, sfdbg.GATE_SOURCES
 ## 結論：走行代表値の層でも V1 の実測値がそのまま出る
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 S=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml
 
 # ① Stage 1（要 ROS。#3 の成果物。各 9 秒）
@@ -2380,12 +2380,12 @@ option strings、`aggregate.py` のソース、`p2_verdict` のシグネチャ�
 
 # 実装 #7 の結果（2026-09-08）
 
-`~/scripts_for_autoware/speed_scale_place_dependency/sfagg/config.py`（1,081 行）。
+`~/scripts_for_autoware/track_speed_scale_factor/sfagg/config.py`（1,081 行）。
 
 ## 結論：`config_fingerprint` は fatal 材料だけの digest にした。確定 9 区間で `64d79062…`
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 M=~/autoware_map/odaiba_rinkai/1155-20240731082427587906
 A=~/autoware/src
 ENV=$A/launcher/autoware_launch/autoware_launch/config/localization/environment_adaptor.param.yaml
@@ -2663,7 +2663,7 @@ B1（通過パスが取れない）と `coverage ≥ 0.98` が「実際に走っ
 ## 現在の手順
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 
 # Stage A（ルート限定なし）。まず --sweep で収量を見る
 python3 extract_sf_measurement_sections.py <map.osm> --sweep
@@ -2710,14 +2710,14 @@ python3 rescore_sf_sections_arc.py candidates.yaml --map <map.osm> \
 
 # 実装 #8 の結果（2026-09-08）
 
-`~/scripts_for_autoware/speed_scale_place_dependency/sfagg/stats.py`（805 行）。
+`~/scripts_for_autoware/track_speed_scale_factor/sfagg/stats.py`（805 行）。
 自己テスト `test_sfagg_stats.py`（832 行 / **157 項目、V0 を含む**）と
 `test_sfagg_stats_real.py`（170 行。実 2 走行の `run.json` に統計層を当てる）。
 
 ## 結論：V0 合格。ただし **既定の `sigma_run_floor` 0.05% では目標 0.02% に永久に届かない**
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 python3 test_sfagg_stats.py               # 157 項目 (V0 込み)。ROS も scipy も要らない。3 秒
 python3 test_sfagg_stats_real.py --runs runs/   # 実 2 走行の run.json に当てる
 ```

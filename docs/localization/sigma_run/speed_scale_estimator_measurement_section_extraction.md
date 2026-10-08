@@ -194,7 +194,7 @@ Stage A を通った候補ごとに、既存ツールが出す `sf_map.csv` の�
 ## 実装
 
 ### 置き場所
-`~/scripts_for_autoware/speed_scale_place_dependency/`（本リポジトリ）。既存の `plot_speed_scale_factor_map.py`（120 KB、セル化・弧長軸・ノード再現・走行間統計を全部持つ）と対で使うため。Autoware 側メタリポジトリには何も入れない。
+`~/scripts_for_autoware/track_speed_scale_factor/`（本リポジトリ）。既存の `plot_speed_scale_factor_map.py`（2026-10-07 に `analyze_speed_scale_place_dependency/` へ分離。120 KB、セル化・弧長軸・ノード再現・走行間統計を全部持つ）と対で使うため。Autoware 側メタリポジトリには何も入れない。
 
 ### 新規ファイル
 
@@ -279,25 +279,25 @@ sections:
 
 | 種別 | パス |
 |---|---|
-| Stage A ツール | `~/scripts_for_autoware/speed_scale_place_dependency/extract_sf_measurement_sections.py` |
-| Stage B ツール | `~/scripts_for_autoware/speed_scale_place_dependency/score_sf_measurement_sections.py` |
+| Stage A ツール | `~/scripts_for_autoware/track_speed_scale_factor/extract_sf_measurement_sections.py` |
+| Stage B ツール | `~/scripts_for_autoware/track_speed_scale_factor/score_sf_measurement_sections.py` |
 | 区間定義ファイル | `~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml` |
 | ツール仕様 | 同ディレクトリ `README.md` の「測定区間の固定」節 |
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 M=~/autoware_map/odaiba_rinkai/1155-20240731082427587906/lanelet2_map.osm
 # ⚠️ 以下は 2026-09-04 時点の手順。**現在の手順は下の「現在の手順」節**を見ること
 #    （`--route-from-cells` は 2026-09-08 に廃止、Stage B も rescore に載せ替え済み）
 python3 extract_sf_measurement_sections.py $M --route-from-cells ~/autoware/sf_map.csv -o sections.yaml
 python3 score_sf_measurement_sections.py sections.yaml ~/autoware/sf_map.csv \
-    -o sf_measurement_sections.yaml --coverage-bias
+    -o results/sections/sf_measurement_sections.yaml --coverage-bias
 ```
 
 ### 現在の手順（2026-09-08 以降）
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 
 # Stage A: ルート限定はしない（下の「ルート限定の廃止」参照）。まず収量を見る
 python3 extract_sf_measurement_sections.py $M --sweep
@@ -409,7 +409,7 @@ sf_008 135 m / sf_009 115 m / sf_010 115 m / sf_011 110 m / sf_012 110 m
 #### 再現コマンド
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 python3 score_sf_measurement_sections.py \
     ~/autoware_map/odaiba_rinkai/1155-20240731082427587906/sf_measurement_sections.yaml \
     ~/autoware/sf_map.csv --coverage-bias

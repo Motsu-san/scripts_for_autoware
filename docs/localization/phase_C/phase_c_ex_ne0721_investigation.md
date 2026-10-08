@@ -41,7 +41,7 @@
 | 乾き判定 | 実施記録・計画 §2.3 のとおり、07-28 の `150842` `154506` `162208` を雨中として除く。**乾き 31 本** |
 | δ | 45.9 ms（凍結値）。§3.2 の比較でも同じ値を使う |
 | 観測量 | `x_hat_regress_arc`（δ 補正済み）。**気温補正はしていない**（§6 で補正済みの実施記録の値と並べて影響を示す） |
-| スクリプト | [`phase_c_ex_ne0721.py`](../../../speed_scale_place_dependency/phase_c_ex_ne0721.py)（新規）。表 A〜E と図 2 枚を出す。**§2〜§6 の表は δ 補正が端点式だった時点の出力から作った**ので、再現は `--runs-suffix .bak-delta-endpoint` で（§10 の再処理後、現行の `runs_ne53_*` は回帰勾配ベースの値） |
+| スクリプト | [`phase_c_ex_ne0721.py`](../../../track_speed_scale_factor/phase_c_ex_ne0721.py)（新規）。表 A〜E と図 2 枚を出す。**§2〜§6 の表は δ 補正が端点式だった時点の出力から作った**ので、再現は `--runs-suffix .bak-delta-endpoint` で（§10 の再処理後、現行の `runs_ne53_*` は回帰勾配ベースの値） |
 | 図 | [`figures/phase_c_ex_fig1_lat_vs_xhat.png`](../figures/phase_c_ex_fig1_lat_vs_xhat.png)、[`figures/phase_c_ex_fig2_profiles.png`](../figures/phase_c_ex_fig2_profiles.png) |
 
 横位置 `lat_off_med_m` は区間ポリラインへの投影の符号つき距離の中央値で、**進行方向左が正**（`sfagg/sections.py` `project_to_polyline`）。
@@ -103,7 +103,7 @@ $W_i$ は $W(t_i + \delta)$ で作るべきで、その差が OLS の傾きに�
 これは `151355` に固有の問題ではなく式の問題なので、**同じ形の窓が出れば SW でも起こる**（§9-1）。
 
 > **加減速ゲート（B3）との関係。** 旧 Stage B には |a_long| p90 ≤ 0.2 m/s² のゲート B3 があったが、2026-09-09 に QC へ降格された
-> （sigma_run 検証記録 §14.3、[`rescore_sf_sections_arc.py`](../../../speed_scale_place_dependency/rescore_sf_sections_arc.py) 冒頭）。
+> （sigma_run 検証記録 §14.3、[`rescore_sf_sections_arc.py`](../../../track_speed_scale_factor/rescore_sf_sections_arc.py) 冒頭）。
 > 降格理由 (2) は「残る誤差機構は δ·Δv/D で、効くのは区間端の**正味の**速度差だけ。B3 は別の統計量」だった。
 > これは端点推定量 $d_{arc}/d_{wheel}$ では正しいが、**回帰推定量では成立しない**。OLS に整合する量は「$v$ を $W$ で回帰した勾配」で、
 > 区間内で速度が折り返す窓では端点の Δv/D と食い違う（`151355` で 2.5 倍）。B3 が代理として拾っていた「折り返しのある走行」は regress_arc に実際に効いていた。
@@ -238,7 +238,7 @@ run 単位で x̂ と全走行比の相関は `151355` を除くと r = +0.08 �
 |---|---|---|---|
 | **1** | ~~**δ 補正を「$v$ を $W$ で回帰した勾配」ベースに改める。**~~ **→ 実施済（§10）。** `delta_model: regress_slope` を既定にし、70 本を再処理、ベースライン再生成 | §3.2 / §10 | 端点式は `delta_model: endpoint` で再現できる。旧出力は `*.bak-delta-endpoint/` |
 | **2** | ~~**横位置を run 単位の説明変数として記録・補正する。**~~ **→ 実施済（§12、補正方式）。** `sf_101` の区間エントリに `lateral_correction`（+0.1155 %/m、lat_ref 0）を凍結し、Stage 2 が併記列 `x_hat_run_latcorr` を出す。`sf_sigma_run.py --lat-corrected` で σ_run と日間差を再計算 | §5 / §6 / §12 | 補正を選んだ。基準は lat = 0（lanelet 中心線）。ゲート案は N を 4 本減らすので採らなかった。**勾配は 30 本への当てはめなので、σ_run の縮みは一部が構造的**（§12.4） |
-| **3** | ~~**実施記録 §4.2 の訂正。**~~ **→ 実施済（§13）。** 元の表を残したまま、乾きのみ・現行 δ で 3 区間 × 5 日を引き直し、NE `sf_101` の横位置依存（5 日とも正、日内勾配 3.8σ）を明記。SW 2 区間は「機構ではない」を維持 | §5 / §13 | 元の表は [`phase_c_lat_corr_by_day.py`](../../../speed_scale_place_dependency/phase_c_lat_corr_by_day.py) `--runs-suffix .bak-delta-endpoint` で 3 桁まで再現できることを確認した |
+| **3** | ~~**実施記録 §4.2 の訂正。**~~ **→ 実施済（§13）。** 元の表を残したまま、乾きのみ・現行 δ で 3 区間 × 5 日を引き直し、NE `sf_101` の横位置依存（5 日とも正、日内勾配 3.8σ）を明記。SW 2 区間は「機構ではない」を維持 | §5 / §13 | 元の表は [`phase_c_lat_corr_by_day.py`](../../../track_speed_scale_factor/phase_c_lat_corr_by_day.py) `--runs-suffix .bak-delta-endpoint` で 3 桁まで再現できることを確認した |
 | **4** | ~~**`sf_101` の地図・NDT の横位置依存を 1 段目 bag で検証する。**~~ **→ 実施済（§14）。** 34 本の 2 段目 bag の `/diagnostics` から通過時の TP / NVTL / 反復回数 / initial_to_result 距離 / 振動数を取り、横位置 3 層と回帰で層別。**どれも横位置で悪化しない。** 収束不良型の説明は棄却、機構は未解明 | §8-2 / §14 | NDT の診断は 1 段目 bag には無く、それを再生した 2 段目 bag にある（文言を訂正）。次の手は点群地図の特徴分布か NDT 共分散つきの再リプレイ（§14.4） |
 | **5** | ~~**申告事項の照会に「07-21 の車線・横位置」を追加する**~~ **→ 実施済（§15.1）。** 実施記録 §10.4-10 と計画 §7-3 に文言を足した。回答待ち | §8-3 | 実施記録 §10.4-10 と同時に |
 | **6** | ~~**$N_{base}$ は据え置く。**#1 / #2 の後に 07-21 と 07-23 を再比較して判断する~~ **→ 再比較して据え置きを確定（§15.2）。** 両群とも 7 のまま | 実施記録 §10.1-1 | NE 07-21 は現行値で +1.6σ、補正列で +1.8σ、日内 sd は 07-23 の 2.3 倍。合流は x̂_base +0.019%、s_base ×1.9 で、ばらつきは減らない。SW は統計的には合流できるが片群だけ変えない |
@@ -261,11 +261,11 @@ run 単位で x̂ と全走行比の相関は `151355` を除くと r = +0.08 �
 | Stage 2 | `delta_qc` は `delta_model_applied` に従って検算列を選ぶ（`dv_over_D_column`）。`check_delta_against_config` は δ の値だけでなく**当て方**の食い違いも例外にする。列の無い旧 passes.csv は `endpoint` として扱う（当時それしか無かった） |
 | sections.yaml | `sf_measurement_sections_{sw,ne}_a4_53_a9_53.yaml` の `meta.aggregation` に `delta_model: regress_slope` を明記（既定値なので digest には効かない） |
 | テスト | `test_sfagg_observable.py` に V 字プロファイル（`vshape_signals`、δ=0.1 s）を追加: 端点式の残差 0.036% に対し回帰勾配式 0.0009%。`test_sfagg_config.py` に `delta_model` で digest が割れることを追加。sections / observable / aggregate / config / stats / pathqc の単体テストは全て OK |
-| 再処理 | [`phase_c_lat_corr_by_day.py`](../../../speed_scale_place_dependency/phase_c_lat_corr_by_day.py) | §13。実施記録 §4.2 の日別 r 表を 3 区間 × 5 日で再現し、乾きのみで引き直す。SW も読む（`runs_{sw,ne}53_{pa,pb}/`）。元の表は `--runs-suffix .bak-delta-endpoint` |
-| [`phase_c_ndt_lat_stratify.py`](../../../speed_scale_place_dependency/phase_c_ndt_lat_stratify.py) | §14。NE 34 本の 2 段目 bag から `sf_101` 通過時の NDT 診断値を取り、横位置で層別。CSV `phase_c_ndt_lat_ne_20260916.csv` と図 3 を出す。1 本 0.5 s |
+| 再処理 | [`phase_c_lat_corr_by_day.py`](../../../track_speed_scale_factor/phase_c_lat_corr_by_day.py) | §13。実施記録 §4.2 の日別 r 表を 3 区間 × 5 日で再現し、乾きのみで引き直す。SW も読む（`runs_{sw,ne}53_{pa,pb}/`）。元の表は `--runs-suffix .bak-delta-endpoint` |
+| [`phase_c_ndt_lat_stratify.py`](../../../track_speed_scale_factor/phase_c_ndt_lat_stratify.py) | §14。NE 34 本の 2 段目 bag から `sf_101` 通過時の NDT 診断値を取り、横位置で層別。CSV `phase_c_ndt_lat_ne_20260916.csv` と図 3 を出す。1 本 0.5 s |
 | `phase_c_ndt_lat_ne_20260916.csv` | §14 の run ごとの値（34 本 × 診断値の中央値・最小・最大、trace の NDT 補正量） |
 | [`figures/phase_c_ex_fig3_ndt_vs_lat.png`](../figures/phase_c_ex_fig3_ndt_vs_lat.png) | 6 面: TP / NVTL / 反復回数 / initial_to_result 距離 / NDT 縦補正 / x̂ 対 横位置（日別色、雨中は白抜き） |
-| [`reprocess_delta_model.sh`](../../../speed_scale_place_dependency/reprocess_delta_model.sh)（新規）。旧 meta.json の bag パスと sections で 70 本を再抽出・再集計。旧出力は `runs_{sw,ne}53_{pa,pb}.bak-delta-endpoint/`、旧ベースラインは `baseline_{sw,ne}.json.bak-delta-endpoint` |
+| [`reprocess_delta_model.sh`](../../../track_speed_scale_factor/reprocess_delta_model.sh)（新規）。旧 meta.json の bag パスと sections で 70 本を再抽出・再集計。旧出力は `runs_{sw,ne}53_{pa,pb}.bak-delta-endpoint/`、旧ベースラインは `baseline_{sw,ne}.json.bak-delta-endpoint` |
 
 時間シフト方式（§3.2 の比較に使った $W(t_i+\delta)$ で回帰する方法）ではなく回帰勾配の一次近似を採ったのは、**「raw 列 + 補正係数」の構造を保って Stage 2 の検算（`reproduces_x_hat_run`）が成り立つ**ため。
 2 方式の差は `151355` で +0.010%（0.996274 vs 0.996372）、他は 0.005% 未満で、日内 σ_run の 1/4 以下。
@@ -330,8 +330,8 @@ NE の日内 σ_run が 0.0605 → 0.0526% に縮んだのは `151355` の 0.07%
 
 | 場所 | 内容 |
 |---|---|
-| [`phase_c_ex_ne0721.py`](../../../speed_scale_place_dependency/phase_c_ex_ne0721.py) | 本稿の表 A〜E と図を再現する。`runs_ne53_{pa,pb}/` だけを読む。§2〜§6 の値は `--runs-suffix .bak-delta-endpoint` |
-| [`reprocess_delta_model.sh`](../../../speed_scale_place_dependency/reprocess_delta_model.sh) | §10 の再処理。旧 meta.json の bag と sections で再抽出・再集計し、旧出力を `.bak-delta-endpoint` に退避 |
+| [`phase_c_ex_ne0721.py`](../../../track_speed_scale_factor/phase_c_ex_ne0721.py) | 本稿の表 A〜E と図を再現する。`runs_ne53_{pa,pb}/` だけを読む。§2〜§6 の値は `--runs-suffix .bak-delta-endpoint` |
+| [`reprocess_delta_model.sh`](../../../track_speed_scale_factor/reprocess_delta_model.sh) | §10 の再処理。旧 meta.json の bag と sections で再抽出・再集計し、旧出力を `.bak-delta-endpoint` に退避 |
 | `runs_{sw,ne}53_{pa,pb}/`、`baseline_{sw,ne}.json` | **回帰勾配ベースの δ 補正で再生成した現行値**（§10）。旧は `*.bak-delta-endpoint` |
 | `sfagg/sections.py` `sfagg/observable.py` `sfagg/aggregate.py` `sf_aggregate_run.py` | `delta_model` / `regress_dv_over_D` / `dv_over_D_reg` / `delta_model_applied`（§10 の表「変更」） |
 | `sf_measurement_sections_ne_a4_53_a9_53.yaml` `sections[sf_101].lateral_correction` | **横位置補正の凍結値**（§12.1）。`sfagg/sections.py` `LateralCorrection` が読む。幾何ではないので `geometry_sha256` / fingerprint は動かない |
@@ -339,10 +339,10 @@ NE の日内 σ_run が 0.0605 → 0.0526% に縮んだのは `151355` の 0.07%
 | `sf_sigma_run.py --lat-corrected` | 併記列で σ_run / 日間差を評価。補正定義の一致を走行間・ベースラインで要求（不一致は exit 2） |
 | `baseline_{sw,ne}.json` | `x_hat_runs_latcorr` / `x_hat_base_latcorr` / `lateral_correction` を追加して再生成。`x_hat_base` と fingerprint は §10 の値のまま。旧は `*.bak-pre-latcorr` |
 | `phase_c_sigma_run_ne_20260916.json` / `phase_c_sigma_run_ne_20260916_latcorr.json` / `phase_c_sigma_run_sw_20260916.json` | §12.3 の `sf_sigma_run.py --json`（NE raw / NE 補正列 / SW raw） |
-| [`phase_c_nbase_recheck.py`](../../../speed_scale_place_dependency/phase_c_nbase_recheck.py) | §15。現行値で 07-21 対 07-23 の日平均差（列 × `151355` 込み/除く × 生値/30 ℃ 補正）、$N_{base}$ 合流の試算、日内 leave-one-out z を出す。ベースライン json は書かない |
-| [`phase_c_latscan_sections_ne.yaml`](../../../speed_scale_place_dependency/phase_c_latscan_sections_ne.yaml) | §16 の走査用区間（`sf_101` + Stage A 緩和候補 9 区間）。**測定区間ではない**。`meta.aggregation` は本番 NE yaml と同一 |
+| [`phase_c_nbase_recheck.py`](../../../track_speed_scale_factor/phase_c_nbase_recheck.py) | §15。現行値で 07-21 対 07-23 の日平均差（列 × `151355` 込み/除く × 生値/30 ℃ 補正）、$N_{base}$ 合流の試算、日内 leave-one-out z を出す。ベースライン json は書かない |
+| [`phase_c_latscan_sections_ne.yaml`](../../../track_speed_scale_factor/results/sections/phase_c_latscan_sections_ne.yaml) | §16 の走査用区間（`sf_101` + Stage A 緩和候補 9 区間）。**測定区間ではない**。`meta.aggregation` は本番 NE yaml と同一 |
 | `runs_ne53_latscan_{pa,pb}/` | §16。走査用 yaml で 34 本を Stage 1 再抽出した passes / trace / meta（gitignore、1 本 4 s で作り直せる）。本番 `runs_ne53_{pa,pb}/` は触っていない |
-| [`phase_c_lat_slope_by_section.py`](../../../speed_scale_place_dependency/phase_c_lat_slope_by_section.py) / `phase_c_lat_slope_by_section_ne_20260917.json` | §16 の表 A〜E と図 4。SW の日効果（表 E）のために `runs_sw53_{pa,pb}/` も読む |
+| [`phase_c_lat_slope_by_section.py`](../../../track_speed_scale_factor/phase_c_lat_slope_by_section.py) / `phase_c_lat_slope_by_section_ne_20260917.json` | §16 の表 A〜E と図 4。SW の日効果（表 E）のために `runs_sw53_{pa,pb}/` も読む |
 | [`figures/phase_c_ex_fig4_lat_slope_by_section.png`](../figures/phase_c_ex_fig4_lat_slope_by_section.png) | 区間ごとの横位置勾配（ルート順）、`sf_101` と直後の区間の日内散布、区間ごとの日効果 |
 | [`figures/phase_c_ex_fig1_lat_vs_xhat.png`](../figures/phase_c_ex_fig1_lat_vs_xhat.png) | 乾き NE 31 本の x̂ 対 横位置（日別色、プール回帰線） |
 | [`figures/phase_c_ex_fig2_profiles.png`](../figures/phase_c_ex_fig2_profiles.png) | `104752` / `140054` / `151355` の区間内プロファイル（車輪速、横位置、$\text{arc} - \bar{x}_7 W(t+\delta)$） |
@@ -435,7 +435,7 @@ NE の日内 σ_run が 0.0605 → 0.0526% に縮んだのは `151355` の 0.07%
 | 雨中の定義 | 計画 §2.3 の毎時降水（`phase_c_weather_join.py` の「雨中」判定）。NE `150842` `154506` `162208` に加え、**SW `150229` `153028` `161354`** の 3 本。`153028` は P2 不採用だが元の表に入っていたので同じ扱いで外す |
 | 引き直し | 乾きのみ・**現行 δ（`regress_slope`、§10）**で 3 区間の日別 r と、プール / 日固定効果つき勾配を出した |
 | 実施記録の書き換え | §4.2 の見出しを「SW では機構ではない、NE `sf_101` では区間固有の依存」に変え、元の表と結論は取り消し線で残し、乾きの表と 3 点の結論（NE 撤回 / SW 維持 / 補正列と機構未確認）を追記。§2.2 の `sf_102` 横位置ゲートは変えない |
-| スクリプト | [`phase_c_lat_corr_by_day.py`](../../../speed_scale_place_dependency/phase_c_lat_corr_by_day.py)（新規）。`phase_c_ex_ne0721.py` は NE しか読まないので別にした |
+| スクリプト | [`phase_c_lat_corr_by_day.py`](../../../track_speed_scale_factor/phase_c_lat_corr_by_day.py)（新規）。`phase_c_ex_ne0721.py` は NE しか読まないので別にした |
 
 ### 13.2 引き直した値（乾きのみ）
 
@@ -474,7 +474,7 @@ N は NE 8/7/6/5/5、SW 10/7/6/5/5。
 | 取った値 | `transform_probability`（TP）、`nearest_voxel_transformation_likelihood`（NVTL）、`iteration_num`、`distance_initial_to_result`、`local_optimal_solution_oscillation_num`、`execution_time`。区間中央値（振動は合計）。加えて trace.csv.gz の pose ごとの `ndt_long` / `ndt_lat`（initial_to_result_relative_pose の縦・横成分）の区間平均と、`ndt_long` の区間内勾配 |
 | 層別 | 乾き 31 本を横位置 3 層（右 lat ≤ −0.05 m: 11 本 / 中央: 12 本 / 左 lat ≥ +0.20 m: 8 本）で平均 ± SE。別にプール OLS と日固定効果つき OLS の勾配、x̂ との偏相関（横位置を除いた後） |
 | 注記 | §9-4 の「1 段目 bag で検証」は文言が緩かった。1 段目 bag は点群までで、NDT の診断はそれを再生した 2 段目 bag にしか無い。全 34 本の 2 段目 bag は手元にある |
-| スクリプト | [`phase_c_ndt_lat_stratify.py`](../../../speed_scale_place_dependency/phase_c_ndt_lat_stratify.py)。図 [`phase_c_ex_fig3_ndt_vs_lat.png`](../figures/phase_c_ex_fig3_ndt_vs_lat.png) |
+| スクリプト | [`phase_c_ndt_lat_stratify.py`](../../../track_speed_scale_factor/phase_c_ndt_lat_stratify.py)。図 [`phase_c_ex_fig3_ndt_vs_lat.png`](../figures/phase_c_ex_fig3_ndt_vs_lat.png) |
 
 ### 14.2 結果 — どの診断値も横位置で悪化しない
 
@@ -522,7 +522,7 @@ xx 12.5 / yy 4.3 / zz 51.9 m²（中央値）、つまり **σ 2〜3.5 m**。80 
 ## 15. 実施 — §9-5〜8（09-17）
 
 δ 補正式の修正（§10）と横位置補正列（§12）を当てた現行値で、残っていた §9 の 4 項目を片づけた。
-数値は [`phase_c_nbase_recheck.py`](../../../speed_scale_place_dependency/phase_c_nbase_recheck.py)（新規）の表 A〜C。
+数値は [`phase_c_nbase_recheck.py`](../../../track_speed_scale_factor/phase_c_nbase_recheck.py)（新規）の表 A〜C。
 入力は `runs_{sw,ne}53_{pa,pb}/*.run.json`（P2 合格のみ = `sf_sigma_run.py` と同じ判定群）と、気温補正のための気象庁 CSV。bag は読まず、ベースライン json も書かない。
 
 ### 15.1 照会事項の追加（§9-5）
@@ -643,11 +643,11 @@ NE 34 本中 5 本、SW 25 本中 3 本が |z| ≥ 2。
 |---|---|
 | 区間の在庫 | Stage A 候補 148 区間（`candidates_odaiba_shinagawa_2231_a4_53_a9_53.yaml`）を NE 1 本に通すと、通過できるのは **`sf_101` と同じ道路の並行車線（`sf_084` `sf_100` `sf_148`）だけ**。NE ルート上に Stage A 基準（min_length 53 / 停止地物 53 m / R 500 m）を満たす別区間は無い |
 | 緩和した候補 | `extract_sf_measurement_sections.py` を **min_length 30 / min_clearance 5 / min_radius 250 / max_grade 0.02 / min_speed_limit 20** で回し（679 候補）、NE `0723_114350` が自車線（\|lat_med\| < 1 m）で通過した 9 区間を選んだ。`sf_101` は本番 yaml と同一幾何で入れ、同じ道路（lanelet 45/48）を 155 m に広げた窓も入れた |
-| 走査用 yaml | [`phase_c_latscan_sections_ne.yaml`](../../../speed_scale_place_dependency/phase_c_latscan_sections_ne.yaml)。`meta.aggregation` は本番 NE yaml と同一（δ 45.9 ms / `regress_slope` / B8b 2.5 m）。**測定区間ではない**（§16.5） |
+| 走査用 yaml | [`phase_c_latscan_sections_ne.yaml`](../../../track_speed_scale_factor/results/sections/phase_c_latscan_sections_ne.yaml)。`meta.aggregation` は本番 NE yaml と同一（δ 45.9 ms / `regress_slope` / B8b 2.5 m）。**測定区間ではない**（§16.5） |
 | 再抽出 | Stage 1（`sf_extract_run.py`）のみを NE 34 本の 2 段目 bag に回した（1 本 4 秒）。出力は `runs_ne53_latscan_{pa,pb}/`。**本番 `runs_ne53_{pa,pb}/` は触っていない。** 検算: `sf_101` の `x_hat_regress_arc` と `lat_off_med_m` は 34 本すべてで本番 passes.csv と一致 |
 | 選別 | 乾き 31 本、区間ごとに P2 相当のゲート（coverage ≥ 0.98、v_min ≥ 6 m/s、wz ≤ 0.05、lat_range ≤ 3 m、\|lat_med\| ≤ 2.5 m）を通る通過。`151355` は除く（込みの値も併記） |
 | 統計 | §12.1 と同じ日固定効果つき OLS（`x_hat_regress_arc` を `lat_off_med_m` に回帰）。頑健性は日抜き（leave-one-day-out）、日平均から遠い 3 本抜き、日内残差の Spearman |
-| スクリプト | [`phase_c_lat_slope_by_section.py`](../../../speed_scale_place_dependency/phase_c_lat_slope_by_section.py)（表 A〜E、`--json` `--fig`）。図 [`phase_c_ex_fig4_lat_slope_by_section.png`](../figures/phase_c_ex_fig4_lat_slope_by_section.png) |
+| スクリプト | [`phase_c_lat_slope_by_section.py`](../../../track_speed_scale_factor/phase_c_lat_slope_by_section.py)（表 A〜E、`--json` `--fig`）。図 [`phase_c_ex_fig4_lat_slope_by_section.png`](../figures/phase_c_ex_fig4_lat_slope_by_section.png) |
 
 走査した区間（ルート順。t は `0723_114350` の `sf_101` 進入を 0 としたおおよその通過時刻）:
 

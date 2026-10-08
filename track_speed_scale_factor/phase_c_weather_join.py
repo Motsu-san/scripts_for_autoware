@@ -103,10 +103,10 @@ def load_runs():
     """[(群, run_id, 日, 走行中央時刻, x̂_run)]"""
     rows = []
     sources = [
-        ("SW", "runs_sw53_pa/*.run.json", "2026-07-23"),
-        ("NE", "runs_ne53_pa/*.run.json", "2026-07-23"),
-        ("SW", "runs_sw53_pb/*.run.json", None),
-        ("NE", "runs_ne53_pb/*.run.json", None),
+        ("SW", "results/runs/runs_sw53_pa/*.run.json", "2026-07-23"),
+        ("NE", "results/runs/runs_ne53_pa/*.run.json", "2026-07-23"),
+        ("SW", "results/runs/runs_sw53_pb/*.run.json", None),
+        ("NE", "results/runs/runs_ne53_pb/*.run.json", None),
     ]
     for grp, pat, fixed_day in sources:
         for path in sorted(glob.glob(pat)):

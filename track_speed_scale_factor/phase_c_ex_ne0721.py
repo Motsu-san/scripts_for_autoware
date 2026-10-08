@@ -33,12 +33,13 @@ def run_id_of(path):
 
 
 RUNS_SUFFIX = ""
+RUNS_DIR = "results/runs"     # .bak-* を読むときは results/_backup
 
 
 def load_passes():
     rows = []
-    for f in (sorted(glob.glob(f"runs_ne53_pa{RUNS_SUFFIX}/*.passes.csv"))
-              + sorted(glob.glob(f"runs_ne53_pb{RUNS_SUFFIX}/*.passes.csv"))):
+    for f in (sorted(glob.glob(f"{RUNS_DIR}/runs_ne53_pa{RUNS_SUFFIX}/*.passes.csv"))
+              + sorted(glob.glob(f"{RUNS_DIR}/runs_ne53_pb{RUNS_SUFFIX}/*.passes.csv"))):
         for r in csv.DictReader(open(f)):
             if r["section_id"] != "sf_101" or r["found"] != "True":
                 continue
@@ -126,11 +127,13 @@ def pct(a, b):
 
 
 def main():
-    global RUNS_SUFFIX
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))   # runs_ne53_* は相対パスで読む
+    global RUNS_SUFFIX, RUNS_DIR
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))   # results/runs/runs_ne53_* は相対パスで読む
     if "--runs-suffix" in sys.argv:
         RUNS_SUFFIX = sys.argv[sys.argv.index("--runs-suffix") + 1]
-    print(f"runs: runs_ne53_{{pa,pb}}{RUNS_SUFFIX}/")
+        if RUNS_SUFFIX:
+            RUNS_DIR = "results/_backup"
+    print(f"runs: {RUNS_DIR}/runs_ne53_{{pa,pb}}{RUNS_SUFFIX}/")
     rows = load_passes()
     by = {r["run"]: r for r in rows}
     dry = [r for r in rows if not r["wet"]]
@@ -220,7 +223,7 @@ def main():
 
     print("\n=== F. run.json の併記列 x_hat_run_latcorr (sections.yaml の凍結勾配、§12) — 乾き・151355 除く、07-23 比")
     lc = {}
-    for f in (sorted(glob.glob(f"runs_ne53_pa{RUNS_SUFFIX}/*.run.json")) + sorted(glob.glob(f"runs_ne53_pb{RUNS_SUFFIX}/*.run.json"))):
+    for f in (sorted(glob.glob(f"{RUNS_DIR}/runs_ne53_pa{RUNS_SUFFIX}/*.run.json")) + sorted(glob.glob(f"{RUNS_DIR}/runs_ne53_pb{RUNS_SUFFIX}/*.run.json"))):
         j = json.load(open(f))
         lc[run_id_of(f)] = (j.get("x_hat_run_latcorr"), (j.get("lateral_correction") or {}).get("spec"))
     if not lc or any(v[0] is None for v in lc.values()):

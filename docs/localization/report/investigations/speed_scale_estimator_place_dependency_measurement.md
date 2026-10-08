@@ -23,7 +23,7 @@
 
 ### ツール
 
-`~/scripts_for_autoware/speed_scale_place_dependency/`（本リポジトリ）。
+`~/scripts_for_autoware/analyze_speed_scale_place_dependency/`（本リポジトリ）。
 ノードのタイマループをオフラインで忠実に再現し、XY 地図・弧長軸プロットと走行間再現性統計を 1 ファイルの HTML に出力する。
 
 ```bash
@@ -274,4 +274,4 @@ ICC = C² / (C² + B²)                「場所固定性は実在するか」�
 - [推定車速 SF のリアルタイム位置推定利用に関する検討](speed_scale_estimator_realtime_sf_feasibility.md) — 本測定の設計元。§9 アクション 1・3、§2.3 の未決問題に対応
 - [臨海副都心トンネル走行における縦方向 6 m 位置ズレの調査まとめ](odaiba_tunnel_6m_longitudinal_error.md) — 区間別 SF 補正の実測
 - [speed_scale_estimator における道路勾配の取り扱い調査まとめ](speed_scale_estimator_road_gradient_review.md) — 「加減速ゲートが無い」指摘の初出
-- `~/scripts_for_autoware/speed_scale_place_dependency/` — 本測定に使用したツール（本リポジトリ）
+- `~/scripts_for_autoware/analyze_speed_scale_place_dependency/` — 本測定に使用したツール（本リポジトリ）

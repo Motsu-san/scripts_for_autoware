@@ -2,7 +2,7 @@
 
 > **作成**: 2026-09-17
 > **計画**: [Phase D 実行計画](phase_d_execution_plan.md)
-> **対象ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/`
+> **対象ツール**: `~/scripts_for_autoware/track_speed_scale_factor/`
 > **状態（2026-09-17）**: **Step 0〜4 まで完了（#9〜#12）。** 判定・提案 patch・`--apply`・レポート・運用手順書と、V6 / V8 / V9 / V10 / V11 の検証まで通した。
 > 本稿は実施の記録で、着手前の設計判断は計画書に置いてある。
 
@@ -94,8 +94,8 @@ escalated  |Δ| > max_step、または群間の Δ が説明できない
 ### 2.5 実データでの初回判定（dry-run、`--apply` なし）
 
 ```bash
-sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger ledger/sf_ledger.csv \
-             --json ledger/phase_d_decide_20260917.json
+sf_decide.py --policy policy_odaiba_shinagawa.yaml --ledger results/ledger/sf_ledger.csv \
+             --json results/ledger/phase_d_decide_20260917.json
 ```
 
 | 群 | N（日数） | $\hat\sigma$（出どころ, df） | c(N) | 点推定 | σ_eff | k·σ_eff | Δ | **action** |
@@ -192,7 +192,7 @@ SW の $\Delta$ −0.046% は 2 区間の加重平均（重み 0.615 / 0.385）�
 
 ### 6.1 運用手順書
 
-`speed_scale_place_dependency/README.md` の「Stage 3 — 判定・提案・適用と運用手順」。取得 → Stage 1 → Stage 2 → 路面判定 → 判定 → 提案 → レビュー → 適用の通しコマンド、**毎回守ること 6 項目**、`policy.yaml` の節ごとの意味、`action` の読み方、台帳の規則、検証コマンド。
+`track_speed_scale_factor/README.md` の「Stage 3 — 判定・提案・適用と運用手順」。取得 → Stage 1 → Stage 2 → 路面判定 → 判定 → 提案 → レビュー → 適用の通しコマンド、**毎回守ること 6 項目**、`policy.yaml` の節ごとの意味、`action` の読み方、台帳の規則、検証コマンド。
 
 ### 6.2 V6 — ティック集計とのクロスチェック（実データ 7 走行 14 パス）
 

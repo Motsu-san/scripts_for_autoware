@@ -2,7 +2,7 @@
 
 > **実施日**: 2026-09-09
 > **手順書**: [σ_run 測定手順書](../speed_scale_estimator_sigma_run_procedure.md) の Step 0-a 〜 0-d
-> **ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/`
+> **ツール**: `~/scripts_for_autoware/track_speed_scale_factor/`
 > **地図**: `~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/`
 
 ---
@@ -123,7 +123,7 @@ python3 extract_sf_measurement_sections.py <map.osm> --sweep
 ### 3.2 候補生成
 
 ```bash
-python3 extract_sf_measurement_sections.py <map.osm> -o candidates_odaiba_shinagawa_2231.yaml
+python3 extract_sf_measurement_sections.py <map.osm> -o results/sections/candidates_odaiba_shinagawa_2231.yaml
 ```
 
 ```
@@ -141,7 +141,7 @@ A1/A5/A7 通過 lanelet 3,000 本 → チェーン 1,170 本 → A2-A6 通過 36
 
 ```bash
 python3 sf_route_cells.py --bag 113252=<dir> --bag 114350=<dir> ... (16 本) \
-    -o route_cells_odaiba_shinagawa.csv
+    -o results/sections/route_cells_odaiba_shinagawa.csv
 ```
 
 ```
@@ -155,7 +155,7 @@ z レンジ 4.5〜10.3 m
 ### 4.2 検算
 
 ```bash
-python3 extract_sf_measurement_sections.py <map.osm> --validate route_cells_odaiba_shinagawa.csv
+python3 extract_sf_measurement_sections.py <map.osm> --validate results/sections/route_cells_odaiba_shinagawa.csv
 ```
 
 | 指標 | 実測 | 期待 | 判定 |
@@ -240,9 +240,9 @@ A10 で dir 0/1 は別区間として扱う仕様なので、**そもそも 2 �
 
 ```bash
 # --bag には .db3 ファイルを渡す（ディレクトリだと sqlite3.OperationalError: disk I/O error）
-python3 rescore_sf_sections_arc.py candidates_odaiba_shinagawa_2231.yaml --map <map.osm> \
+python3 rescore_sf_sections_arc.py results/sections/candidates_odaiba_shinagawa_2231.yaml --map <map.osm> \
     --bag 113252=<...>_0.db3 --bag 120221=<...>_0.db3 ... (7 本) \
-    -o sf_measurement_sections_sw.yaml
+    -o results/sections/sf_measurement_sections_sw.yaml
 ```
 
 > **ツールの注意**: `sf_extract_run.py`（Stage 1）は bag ディレクトリを受けるが、`rescore_sf_sections_arc.py`（Stage B）は `sqlite3` を直接開くので **`.db3` ファイルパスが必要**。引数の流儀が違う。
@@ -496,7 +496,7 @@ Stage B の標準出力に無い量を出すために書いたもの。`PYTHONPA
 import sys, os, glob
 from pathlib import Path
 import numpy as np
-TOOL = os.path.expanduser("~/scripts_for_autoware/speed_scale_place_dependency")
+TOOL = os.path.expanduser("~/scripts_for_autoware/track_speed_scale_factor")
 sys.path.insert(0, TOOL)
 import rescore_sf_sections_arc as R
 from sfagg import sections as sfsec, environment as sfenv
@@ -507,7 +507,7 @@ BASE = os.path.expanduser("~/rosbag_replay/x2_dev_e14508f0-…_20260723_090000")
 cfg = dict(R.DEFAULTS)
 cfg.update(lateral_gate=8.0, max_dheading_deg=60.0,   # main() の argparse 既定と同じ値
            boundary_eps=0.5, clamp_trim=1.0, cell_m=24.8)
-ss  = sfsec.load_sections(f"{TOOL}/candidates_odaiba_shinagawa_2231.yaml")
+ss  = sfsec.load_sections(f"{TOOL}/results/sections/candidates_odaiba_shinagawa_2231.yaml")
 sections = list(ss.sections) if hasattr(ss, "sections") else list(ss)
 em  = sfenv.load_environment_map(MAP)
 
@@ -596,7 +596,7 @@ x_hat, delta = coef                                     # delta [s]
 
 | ファイル | 内容 |
 |---|---|
-| `~/scripts_for_autoware/speed_scale_place_dependency/candidates_odaiba_shinagawa_2231.yaml` | Stage A 候補 99 区間 / 15,280 m |
+| `~/scripts_for_autoware/track_speed_scale_factor/results/sections/candidates_odaiba_shinagawa_2231.yaml` | Stage A 候補 99 区間 / 15,280 m |
 | 同 `.csv` | 同上（表形式） |
 | 同 `route_cells_odaiba_shinagawa.csv` | Step 0-c のルートセル 343 個 |
 | 同 `sf_measurement_sections_sw.yaml` | Stage B（SW）採用 0 区間 |
@@ -1487,7 +1487,7 @@ SW も正しく解決した。**ただし採用 0 区間は変わらない。**
 | `max_lat_offset_m` | **Stage B** | **pose と区間ポリライン**（その車線を走ったか） | 1.75 m |
 
 `lat_off_med_m` は後者で、**その区間自身の中心線**からの符号つき横距離（進行方向左が正、
-[`project_to_polyline`](../../../../speed_scale_place_dependency/sfagg/sections.py)）を
+[`project_to_polyline`](../../../../track_speed_scale_factor/sfagg/sections.py)）を
 パス内の QC 試料で中央値にしたもの。道路中心でもルート中心でもなく**区間の中心線**が基準である。
 中心線は明示 `centerline` role がこの地図に 3 本しか無いため left/right 境界の平均で自前生成している。
 
@@ -1739,12 +1739,12 @@ $$C = \frac{v + (v+\delta) + (v+\delta)}{3} = v + \frac{2}{3}\delta$$
 ```bash
 M=~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
 python3 extract_sf_measurement_sections.py $M --min-clearance 53 --min-length 77 \
-    --report-parallel -o candidates_odaiba_shinagawa_2231_a4_53_a9_77.yaml
+    --report-parallel -o results/sections/candidates_odaiba_shinagawa_2231_a4_53_a9_77.yaml
 
 # SW 7 本 / NE 7 本を別々に
-python3 rescore_sf_sections_arc.py candidates_odaiba_shinagawa_2231_a4_53_a9_77.yaml --map $M \
+python3 rescore_sf_sections_arc.py results/sections/candidates_odaiba_shinagawa_2231_a4_53_a9_77.yaml --map $M \
     --bag 113252=<...>_0.db3 ... (7 本) \
-    -o sf_measurement_sections_sw_a4_53_a9_77.yaml --pass-report passes_sw_a4_53_a9_77.csv
+    -o results/sections/sf_measurement_sections_sw_a4_53_a9_77.yaml --pass-report results/sections/passes_sw_a4_53_a9_77.csv
 ```
 
 **旧 30/100 の生成物は上書きしていない**（`*_a4_53_a9_77.*` の別名で出した）。§14.5 の
@@ -2305,7 +2305,7 @@ if not (p["contiguous"] and p["env_all_zero"] and p["v_min"] >= cfg["min_speed"]
 # ゲート帰属（30/100 の確定 pass-report をそのまま使える）
 python3 - <<'PY'
 import csv, collections, itertools
-rows = list(csv.DictReader(open("passes_sw_a8.csv")))
+rows = list(csv.DictReader(open("results/sections/passes_sw_a8.csv")))
 by = collections.defaultdict(dict)
 for r in rows: by[r['section_id']][r['run_id']] = r
 live = {s: d for s, d in by.items() if any(x['found']=='True' for x in d.values())}
@@ -2318,7 +2318,7 @@ for a, b in itertools.combinations(gates, 2):       # 2 個除去
 PY
 
 # B3 をゲートに戻した場合
-python3 rescore_sf_sections_arc.py candidates_odaiba_shinagawa_2231.yaml --map $M \
+python3 rescore_sf_sections_arc.py results/sections/candidates_odaiba_shinagawa_2231.yaml --map $M \
     --bag ... --b3-mode gate -o /tmp/x.yaml --pass-report /tmp/x.csv
 ```
 
@@ -2486,7 +2486,7 @@ Stage A が地図だけで出した候補に対し、走行データ数本で判
 
 #### 「先に落とす」論理の根拠
 
-[sfagg/aggregate.py:441](../../../../speed_scale_place_dependency/sfagg/aggregate.py#L441)
+[sfagg/aggregate.py:441](../../../../track_speed_scale_factor/sfagg/aggregate.py#L441)
 の `p2_verdict` docstring:
 
 > 走行採否。**1 区間でも落ちたら走行を丸ごと捨てる。**
@@ -2573,9 +2573,9 @@ Stage B の入力レポートと出力 yaml に載せた。**足切りには使�
 | CLI | `--no-traffic-report` で止まる。地物距離は `--map` があるときだけ |
 
 ```bash
-python3 rescore_sf_sections_arc.py candidates_odaiba_shinagawa_2231_a4_53_a9_53.yaml \
+python3 rescore_sf_sections_arc.py results/sections/candidates_odaiba_shinagawa_2231_a4_53_a9_53.yaml \
     --map $M --bag ... (7 本) --delta-ms 45.9 \
-    -o sf_measurement_sections_sw_a4_53_a9_53.yaml --pass-report passes_sw_a4_53_a9_53.csv
+    -o results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml --pass-report results/sections/passes_sw_a4_53_a9_53.csv
 ```
 
 #### 出力（SW 7 走行 / A4=A9=53）
@@ -2952,23 +2952,23 @@ B5 はゲートではないが、そのまま読むと運用時のばらつき�
 ### 15.1 実行
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 MAP=~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
 BASE=~/rosbag_replay/x2_dev_e14508f0-…_20260723_090000
 
 # Step 1（構成の固定）
-python3 -m sfagg.config --sections sf_measurement_sections_sw_a4_53_a9_53.yaml --map $MAP
+python3 -m sfagg.config --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml --map $MAP
 
 # Step 2（Stage 1）— SW 7 本 / NE 7 本
 for r in 113252 120221 123714 140755 143704 150721 162105; do
   BAG=$(ls -d $BASE/x2_dev_*_$r/record_replay_*/record_replay_*/)   # ★ 入れ子の内側
-  python3 sf_extract_run.py --bag "$BAG" --sections sf_measurement_sections_sw_a4_53_a9_53.yaml \
-      --map $MAP --run-id $r -o runs_sw53/
+  python3 sf_extract_run.py --bag "$BAG" --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml \
+      --map $MAP --run-id $r -o results/runs/runs_sw53/
 done
 
 # Step 3（Stage 2）
-python3 sf_aggregate_run.py --sections sf_measurement_sections_sw_a4_53_a9_53.yaml \
-    --passes runs_sw53/*.passes.csv -o runs_sw53/ --delta-ms 45.9
+python3 sf_aggregate_run.py --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml \
+    --passes results/runs/runs_sw53/*.passes.csv -o results/runs/runs_sw53/ --delta-ms 45.9
 ```
 
 > **`sf_extract_run.py` はディレクトリを受ける**（`rescore_sf_sections_arc.py` は `.db3` ファイル。§6.1 の注意と同じ）。
@@ -3218,16 +3218,16 @@ $e(s)$ は **場所固定・rms 3〜4 cm** の量で、**走行を積んでも�
 `sf_window_sensitivity.py`（新規）。
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 # 再構成の忠実度
-python3 sf_window_sensitivity.py runs_ne_old1 --mode selfcheck
+python3 sf_window_sensitivity.py results/runs/runs_ne_old1 --mode selfcheck
 # 局所 x̂ プロファイル / 窓長掃引 / 縦オフセット復元
-python3 sf_window_sensitivity.py runs_ne_old1 --sections sf_057 --mode profile --bin 20
-python3 sf_window_sensitivity.py runs_ne_old1 --sections sf_057 --mode width  --stride 5
-python3 sf_window_sensitivity.py runs_ne_old1 --sections sf_057 --mode offset --step 2
+python3 sf_window_sensitivity.py results/runs/runs_ne_old1 --sections sf_057 --mode profile --bin 20
+python3 sf_window_sensitivity.py results/runs/runs_ne_old1 --sections sf_057 --mode width  --stride 5
+python3 sf_window_sensitivity.py results/runs/runs_ne_old1 --sections sf_057 --mode offset --step 2
 # 詰め掃引（群まるごと）と 2 窓の直接比較
-python3 sf_window_sensitivity.py runs_sw53 --mode trim --side both --trims 1,2,3,5,8,10,15,20,25
-python3 sf_window_sensitivity.py runs_ne_old1 --mode pair --pair-a 0.5,134.5 --pair-b 30.5,109.5
+python3 sf_window_sensitivity.py results/runs/runs_sw53 --mode trim --side both --trims 1,2,3,5,8,10,15,20,25
+python3 sf_window_sensitivity.py results/runs/runs_ne_old1 --mode pair --pair-a 0.5,134.5 --pair-b 30.5,109.5
 ```
 
 窓の確定は `sfagg.sections._window_from_block` の手順（s=s_lo / s=s_hi を横切る時刻・位置を
@@ -4190,9 +4190,9 @@ N=7 のまま SW 4 / NE 5 が出た。**「N≥10」は達成不能なので条�
 | `window_sens/kend_rinkai.log` | §18.4 の $k_{end}$ フィットと $\sigma_{perp}$ |
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 # §18.1 / §18.3 — 群レベルの推定量 × δ
-python3 sf_window_sensitivity.py runs_sw53 --mode groupest --stride 2 \
+python3 sf_window_sensitivity.py results/runs/runs_sw53 --mode groupest --stride 2 \
     --deltas-ms=-,45.9,52 \
     --estimators endpoint,regress,regress_arc,endavg_arc,gls_arc,theilsen,nointercept_arc
 # §18.4 — odaiba_rinkai (N=2 なので --min-n 2)

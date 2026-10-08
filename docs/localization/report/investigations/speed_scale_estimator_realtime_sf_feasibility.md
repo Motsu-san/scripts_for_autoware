@@ -300,7 +300,7 @@ ros2 bag record -o ssf_run1 \
 - [推定車速 SF の場所依存性：実走 2 本による測定結果](speed_scale_estimator_place_dependency_measurement.md) — **本ドキュメント §9 アクション 1 の実施結果**。窓を揃えると場所固定性は未解像になること、加減速アーティファクトが 0.64 % 1σ で支配的であること、`v_wheel` が 0.0102 m/s で量子化されていることを実測
 - [`analyze_pose_velocity_bias.py`](../../tools/analyze_pose_velocity_bias.py) — 既存の解析スクリプト
 - [`speed_scale_estimator_plotjuggler.xml`](../../tools/speed_scale_estimator_plotjuggler.xml) — PlotJuggler レイアウト
-- `~/scripts_for_autoware/speed_scale_place_dependency/` — **本ドキュメント §9 のアクション 1・3 と §2.3 の未決問題（$L_{corr}$）を実施するツール**（本リポジトリ）。SF と生の観測比を XY 地図に描き、2 走行の一致度から ICC・巡回シフト置換検定・交絡因子回帰・空間相関長を出す。§11 の注意（生の比を使う／2 走行の軸を揃える／`enable_degenerate_environment_check` の状態確認）はすべて実装済み
+- `~/scripts_for_autoware/analyze_speed_scale_place_dependency/` — **本ドキュメント §9 のアクション 1・3 と §2.3 の未決問題（$L_{corr}$）を実施するツール**（本リポジトリ）。SF と生の観測比を XY 地図に描き、2 走行の一致度から ICC・巡回シフト置換検定・交絡因子回帰・空間相関長を出す。§11 の注意（生の比を使う／2 走行の軸を揃える／`enable_degenerate_environment_check` の状態確認）はすべて実装済み
 
 ### 追記：$v_{wheel}$ のサンプリング不整合（上記ツールの実装中に判明）
 

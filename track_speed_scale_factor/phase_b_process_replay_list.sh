@@ -36,18 +36,18 @@ for i in "${!LINES[@]}"; do
   # 走行ディレクトリ (x2_dev_<uuid>_<YYYYMMDD_HHMMSS>) の stamp。record_replay_* の日時を拾わないよう x2_dev_ で縛る
   stamp=$(echo "$inner_dir" | grep -o 'x2_dev_[^/]*_20[0-9]\{6\}_[0-9]\{6\}' | tail -1 | grep -o '20[0-9]\{6\}_[0-9]\{6\}$')
   rid="${stamp:4:4}_${stamp:9:6}"
-  if [ -e runs_sw53_${OUT_TAG}/${rid}.run.json ] || [ -e runs_ne53_${OUT_TAG}/${rid}.run.json ]; then echo "[$idx/$N] $rid 済"; continue; fi
+  if [ -e results/runs/runs_sw53_${OUT_TAG}/${rid}.run.json ] || [ -e results/runs/runs_ne53_${OUT_TAG}/${rid}.run.json ]; then echo "[$idx/$N] $rid 済"; continue; fi
   dir=""
   for d in sw ne; do
-    o=runs_${d}53_${OUT_TAG}; mkdir -p "$o"
-    log=$(nice -n 19 python3 sf_extract_run.py --bag "$bag" --sections sf_measurement_sections_${d}_${SFX}.yaml --map "$MAP" --run-id "$rid" -o "$o" 2>&1)
+    o=results/runs/runs_${d}53_${OUT_TAG}; mkdir -p "$o"
+    log=$(nice -n 19 python3 sf_extract_run.py --bag "$bag" --sections results/sections/sf_measurement_sections_${d}_${SFX}.yaml --map "$MAP" --run-id "$rid" -o "$o" 2>&1)
     pass=$(echo "$log" | grep -o '通過 [0-9]* / [0-9]* 区間')
     found=${pass#通過 }; found=${found%% *}
     if [ "${found:-0}" -gt 0 ]; then dir=$d; echo "[$idx/$N] $rid -> ${d^^}  ($pass)"; break; fi
     rm -f "$o"/${rid}.*
   done
   [ -z "$dir" ] && { echo "[$idx/$N] $rid -> ??? (SW/NE どちらも通過 0。周回外)  bag=$bag"; continue; }
-  o=runs_${dir}53_${OUT_TAG}
-  nice -n 19 python3 sf_aggregate_run.py --sections sf_measurement_sections_${dir}_${SFX}.yaml --passes "$o/${rid}.passes.csv" -o "$o" -q 2>&1 \
+  o=results/runs/runs_${dir}53_${OUT_TAG}
+  nice -n 19 python3 sf_aggregate_run.py --sections results/sections/sf_measurement_sections_${dir}_${SFX}.yaml --passes "$o/${rid}.passes.csv" -o "$o" -q 2>&1 \
     | grep -i "P2\|x̂_run\|regress_gap\|fingerprint" | grep -v "場所効果\|検算" | sed 's/^/      /'
 done

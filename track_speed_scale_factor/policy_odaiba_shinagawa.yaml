@@ -6,17 +6,17 @@ route: odaiba_shinagawa
 # 方向群。1 群 = 1 つのベースライン + 判定群（測定区間が方向ごとに別なので群も別）
 groups:
   sw:
-    baseline: baseline_sw.json
-    runs: ["runs_sw53_pb/*.run.json"]
-    sections: sf_measurement_sections_sw_a4_53_a9_53.yaml
+    baseline: results/baseline/baseline_sw.json
+    runs: ["results/runs/runs_sw53_pb/*.run.json"]
+    sections: results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml
   ne:
-    baseline: baseline_ne.json
-    runs: ["runs_ne53_pb/*.run.json"]
-    sections: sf_measurement_sections_ne_a4_53_a9_53.yaml
+    baseline: results/baseline/baseline_ne.json
+    runs: ["results/runs/runs_ne53_pb/*.run.json"]
+    sections: results/sections/sf_measurement_sections_ne_a4_53_a9_53.yaml
 
 # 判定群に入れてよい走行の条件（Phase C 由来。計画 §2.3）
 population:
-  road_state: phase_c_road_state_20260917.json   # phase_c_weather_join.py --write-road-state
+  road_state: results/analysis/phase_c/phase_c_road_state_20260917.json   # phase_c_weather_join.py --write-road-state
   wet_policy: default          # 雨中・ウェットを外す。strict なら「要注意」も外す
   min_days: 2                  # 完了条件「N に別日を含む」（実施記録 §14）
   require_same_config: true    # group_key = (config_fingerprint, estimator)

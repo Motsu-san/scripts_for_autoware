@@ -583,7 +583,8 @@ def _load_original_newey_west():
 
     モジュール全体を import すると plotly / ROS が要るので、AST で 1 関数だけ取る。
     """
-    src = Path("plot_speed_scale_factor_map.py").read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parent.parent / "analyze_speed_scale_place_dependency"
+           / "plot_speed_scale_factor_map.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     fn = next(n for n in tree.body
               if isinstance(n, ast.FunctionDef) and n.name == "newey_west_neff")

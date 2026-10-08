@@ -2,8 +2,8 @@
 
 > **作成**: 2026-09-17
 > **位置づけ**: [σ_eff 目標達成への道筋](../sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) §4 の **Phase D**（判定機構の実装と運用移行）の実行計画。
-> **前提**: [Phase C 実施記録 §16](../phase_C/phase_c_execution_record.md)（申し送り 10 項目）、[オフライン集計設計](../sigma_run/speed_scale_estimator_offline_aggregation.md) の **Stage 3** と実装 #9〜#12、[概要設計書 §7](../design/オフライン車速SF測定ツール_概要設計書_目次案.md)。
-> **対象ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/`（本リポジトリ）
+> **前提**: [Phase C 実施記録 §16](../phase_C/phase_c_execution_record.md)（申し送り 10 項目）、[オフライン集計設計](../sigma_run/speed_scale_estimator_offline_aggregation.md) の **Stage 3** と実装 #9〜#12、[概要設計書 §7](../design/オフライン車速SF測定ツール_概要設計書.md)。
+> **対象ツール**: `~/scripts_for_autoware/track_speed_scale_factor/`（本リポジトリ）
 > **状態（2026-09-17）**: **Step 0〜4 実施済（#9〜#12 完了）**（[実施記録](phase_d_execution_record.md)）。本書は着手前の設計判断の記録として据え置く。
 > **§2.6（2 群をどう 1 つの書き換えにまとめるか）は設計にも Phase A〜C にも記述が無かった項目で、本計画で決めた**（2026-09-17、ユーザー確認済み。差の検定で門番して合流する）。
 
@@ -21,7 +21,7 @@ Phase D が与えるのは次の 3 つだけである。
 | **履歴** | 走行 1 本ごと・判定 1 回ごとが append-only の台帳に残る。$\hat{x}_{base}$ の更新経路もここを通る |
 | **人手レビューを通る書き換え** | 提案は patch + rationale で出て、`--apply` は明示時のみ。二重補正（global と per_area の同時適用）をツール側で塞ぐ |
 
-### 0.1 着手条件の確認（[概要設計書 §8](../design/オフライン車速SF測定ツール_概要設計書_目次案.md)-1 への回答）
+### 0.1 着手条件の確認（[概要設計書 §8](../design/オフライン車速SF測定ツール_概要設計書.md)-1 への回答）
 
 概要設計書 §7.2 は「Stage 3 実装は、判定機構の前提（**ベースラインの有効期限**）が Phase C で決まってから」としていた。Phase C はこれに答えを出している。
 
@@ -188,7 +188,7 @@ decision:
 | **1** | **#9** `sfagg/ledger.py`（append-only CSV、`run` / `decision` 2 種）+ `sf_decide.py`（`policy.yaml` 読み込み・母集団フィルタ・判定・`action` 4 値） | 0 | 1 日 |
 | **2** | **#10** 提案 patch 生成（unified diff・`git apply` 可）+ rationale.md + `--apply`（`.bak_sf_*`・**行単位置換**・`--emit-proposal` 必須・二重補正の併記） | 1 | 0.5 日 |
 | **3** | **#11** `sfagg/report.py`（Markdown + HTML 4 図: ①走行別 $\hat{x}$ の時系列と $\hat{x}_{base}$ 帯 ②区間別 $\hat{x}$ ③$\hat\sigma$ の CI と $c(N)$ ④$\Delta$ とデッドバンド） | 1 | 1 日 |
-| **4** | **#12** 運用手順書（`speed_scale_place_dependency/README.md` への追記）+ **V6**（ティック集計との差の分解）+ **V8**（①〜⑤） | 2,3 | 0.5 日 |
+| **4** | **#12** 運用手順書（`track_speed_scale_factor/README.md` への追記）+ **V6**（ティック集計との差の分解）+ **V8**（①〜⑤） | 2,3 | 0.5 日 |
 
 **合計 3.3 人日**（設計の見積 3.0 日 + Step 0）。Step 0〜1 が終われば §0.2 の dry-run が回る。
 
@@ -258,4 +258,4 @@ $k\sigma_{eff}$ = 0.047〜0.048%（CI 上限で 0.060〜0.062%）は誤差予算
 | [Phase C-ex](../phase_C/phase_c_ex_ne0721_investigation.md) | §12.4 / §16.7（補正列は判定に使わない） |
 | [Phase B 実行計画](../phase_B/phase_b_execution_plan.md) | §7.3（`sf_sigma_run.py` と #9 の重複）、§2.1（ベースライン 7 本） |
 | [ロードマップ](../sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) | §4 Phase D、§1.1（誤差予算と $k$）、§5.3（$N_{base}$） |
-| [概要設計書](../design/オフライン車速SF測定ツール_概要設計書_目次案.md) | §6.2（運用ルール）、§7（開発状況）、§8（確認事項） |
+| [概要設計書](../design/オフライン車速SF測定ツール_概要設計書.md) | §6.2（運用ルール）、§7（開発状況）、§8（確認事項） |

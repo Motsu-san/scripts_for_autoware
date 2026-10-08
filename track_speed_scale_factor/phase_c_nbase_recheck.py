@@ -43,7 +43,7 @@ def load_group(grp):
     """[(run_id, day, mid, {col: x})]。P2 合格のみ。pa は 07-23。"""
     rows = []
     for tag in ("pa", "pb"):
-        for path in sorted(glob.glob(f"runs_{grp}53_{tag}/*.run.json")):
+        for path in sorted(glob.glob(f"results/runs/runs_{grp}53_{tag}/*.run.json")):
             run = json.load(open(path))
             if not run.get("p2_verdict"):
                 continue

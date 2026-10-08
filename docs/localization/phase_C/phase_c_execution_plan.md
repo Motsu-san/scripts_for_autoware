@@ -4,7 +4,7 @@
 > **位置づけ**: [σ_eff 目標達成への道筋](../sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) §4 の **Phase C**（日をまたいだ $\sigma_{vehicle}$ を測る）の実行計画。
 > **前提**: [Phase B 実施記録](../phase_B/phase_b_execution_record.md) §8（日効果の切り分け）と §13（申し送り）。
 > **先に読むもの**: [**Phase C 中間整理**](phase_c_interim_findings.md) — 走行データの追加なしに判明したことと、**フェーズの現在地**。本計画書の §0 / §2 の結論をまとめてある。
-> **対象ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/`（本リポジトリ）
+> **対象ツール**: `~/scripts_for_autoware/track_speed_scale_factor/`（本リポジトリ）
 > **状態（2026-09-15）**: **07-29 は測定区間を通らないことが実測で確定し中止（§0.4）。→ 07-30（本命、§1）→ 07-21（$N_{base}$、§0.6）の順で取得する。ダウンロード待ち。**
 > 走行不要の先行分析（§2）は実施済で、そこで**降雨効果の分離**と**Phase B §8.4 の訂正**が出ている。
 > 実施結果は別稿 [**Phase C 実施記録**](phase_c_execution_record.md) に書き、本計画書は着手前の設計判断の記録として据え置く。
@@ -389,7 +389,7 @@ Phase B と**同一の手順・同一の凍結項目**で処理する。**ツー
 `final_merged/` を挟む階層／挟まない階層の両方を扱う）。以下は 07-30 の例で、07-21 も日付を置き換えるだけ。
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 DAY=20260730
 SRC=~/rosbag_replay/x2_dev_e14508f0-5cc8-410c-886b-23aea4a8d5d8_${DAY}_090000
 
@@ -404,8 +404,8 @@ grep -v '周回外' route_${DAY}.txt      # ← これが処理対象
 python3 sf_delta_identity.py lag --base x2_dev_e14508f0-5cc8-410c-886b-23aea4a8d5d8_${DAY}_090000 --runs <rid...>
 
 # Step 6  評価
-python3 sf_sigma_run.py --baseline baseline_sw.json --runs 'runs_sw53_pb/*.run.json'
-python3 sf_sigma_run.py --baseline baseline_ne.json --runs 'runs_ne53_pb/*.run.json'
+python3 sf_sigma_run.py --baseline results/baseline/baseline_sw.json --runs 'results/runs/runs_sw53_pb/*.run.json'
+python3 sf_sigma_run.py --baseline results/baseline/baseline_ne.json --runs 'results/runs/runs_ne53_pb/*.run.json'
 python3 phase_c_weather_join.py                      # 路面判定・気温補正した日平均
 ```
 

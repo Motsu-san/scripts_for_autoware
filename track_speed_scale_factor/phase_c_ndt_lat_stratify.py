@@ -34,7 +34,7 @@ KEYS = ["transform_probability", "nearest_voxel_transformation_likelihood", "ite
 def run_list():
     out = []
     for tag in ("pa", "pb"):
-        for meta in sorted(glob.glob(f"runs_ne53_{tag}/*.meta.json")):
+        for meta in sorted(glob.glob(f"results/runs/runs_ne53_{tag}/*.meta.json")):
             rid = os.path.basename(meta).split(".")[0]
             rid = ("0723_" + rid) if tag == "pa" else rid
             out.append((rid, meta))
@@ -118,7 +118,7 @@ def partial_t(y, x, z):
 
 def main():
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    csv_out = sys.argv[sys.argv.index("--csv") + 1] if "--csv" in sys.argv else "phase_c_ndt_lat_ne_20260916.csv"
+    csv_out = sys.argv[sys.argv.index("--csv") + 1] if "--csv" in sys.argv else "results/analysis/phase_c/phase_c_ndt_lat_ne_20260916.csv"
     rows = []
     for rid, meta in run_list():
         p = load_pass(meta)

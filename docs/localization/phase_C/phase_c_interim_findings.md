@@ -158,7 +158,7 @@ Phase B §8 と本整理で、SW のステップの機構候補を 4 つ検証�
 
 ## 8. 新しく作ったツール
 
-すべて `~/scripts_for_autoware/speed_scale_place_dependency/`（本リポジトリ）。詳細はツール `README.md`。
+すべて `~/scripts_for_autoware/track_speed_scale_factor/`（本リポジトリ）。詳細はツール `README.md`。
 
 | ツール | 用途 |
 |---|---|

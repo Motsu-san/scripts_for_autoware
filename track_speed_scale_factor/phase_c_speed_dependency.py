@@ -17,10 +17,10 @@ import numpy as np
 
 # (群, glob, 日付を run_id から取れない場合の固定値)
 SOURCES = [
-    ("SW", "runs_sw53_pa/*.passes.csv", "2026-07-23"),
-    ("NE", "runs_ne53_pa/*.passes.csv", "2026-07-23"),
-    ("SW", "runs_sw53_pb/*.passes.csv", None),
-    ("NE", "runs_ne53_pb/*.passes.csv", None),
+    ("SW", "results/runs/runs_sw53_pa/*.passes.csv", "2026-07-23"),
+    ("NE", "results/runs/runs_ne53_pa/*.passes.csv", "2026-07-23"),
+    ("SW", "results/runs/runs_sw53_pb/*.passes.csv", None),
+    ("NE", "results/runs/runs_ne53_pb/*.passes.csv", None),
 ]
 
 

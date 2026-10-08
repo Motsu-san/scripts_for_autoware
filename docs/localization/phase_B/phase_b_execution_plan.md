@@ -2,7 +2,7 @@
 
 > **作成**: 2026-09-14
 > **位置づけ**: [σ_eff 目標達成への道筋](../sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) §4 の **Phase B** の実行計画。
-> **対象ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/`（本リポジトリ）
+> **対象ツール**: `~/scripts_for_autoware/track_speed_scale_factor/`（本リポジトリ）
 > **前提**: [Phase A 実施記録](../phase_A/phase_a_execution_record.md)（観測量 `regress_arc` + δ、σ_run SW 0.0266% / NE 0.0241%）と、[Phase A 計画書 §8](../phase_A/phase_a_observable_promotion_plan.md) / [実施記録 §7](../phase_A/phase_a_execution_record.md) の申し送り。
 > **状態**: **Step 0（ツール、走行不要）実施済（2026-09-14）。Step 1 以降は走行取得待ち。**
 > ユーザー確認済みの設計判断 3 件（§2.1〜2.3、2026-09-14）を前提に書いている。
@@ -209,7 +209,7 @@ $N_{base}$ を上げる効きは $N_{base} \simeq N$ で飽和する。$N$ が 1
 
 | Step | 内容 | 走行 | 触るもの |
 |---|---|---|---|
-| **0** | **ツール**（プール分散・CI 版 `runs_needed`・`sf_sigma_run.py`・`regress_gap` 帯・N_base の直書き解消・テスト） **✅ 2026-09-14 実施済** | 不要 | `~/scripts_for_autoware/speed_scale_place_dependency/` |
+| **0** | **ツール**（プール分散・CI 版 `runs_needed`・`sf_sigma_run.py`・`regress_gap` 帯・N_base の直書き解消・テスト） **✅ 2026-09-14 実施済** | 不要 | `~/scripts_for_autoware/track_speed_scale_factor/` |
 | **1** | **取得設計**と運用側への依頼 | — | 依頼書式（§4.2）。**07-27 / 07-28 とも過去データからの取得で、申告事項（タイヤ・空気圧・積載）は未取得。これが実施記録 §8.4 を切り分けられない直接の理由** |
 | **2** | **走行ごとの処理**（リプレイ → fingerprint 確認 → Stage 1 → Stage 2 → δ QC → `regress_gap` 帯） | 要 | `runs_sw53_pb/` `runs_ne53_pb/`。**07-27 の 12 本と 07-28 の 16 本を処理済（P2 合格 24 本）→ [実施記録](phase_b_execution_record.md) §3〜§5、§10。一括処理は `phase_b_process_replay_list.sh`** |
 | **3** | **中間評価**（5 本目）と**最終判定** | 要 | `sf_sigma_run.py`。**N=10 / 14 で $F$ 比が両群とも臨界超過 → §3.4 の 3 行目（日間変動）に入り、走行の追加はここで打ち切り。SW は必要 N = None（到達限界の外）→ 実施記録 §6〜§8** |
@@ -224,7 +224,7 @@ $N_{base}$ を上げる効きは $N_{base} \simeq N$ で飽和する。$N$ が 1
 | 0-3 | `N_base=6` の直書きを解消 | `sf_window_sensitivity.py` `write_csv()` と行 1004 付近、`test_sfagg_stats_real.py` `DEFAULT_N_BASE` | `--n-base` 引数（既定 7）に統一。CSV 列名 `sigma_eff_pct_nbase6` → `sigma_eff_pct_nbase<N>` |
 | 0-4 | **`sf_sigma_run.py`**（新規、ROS 不要） | 新規 | 入力 `--baseline baseline_<dir>.json`（または `--baseline-runs <glob>`）と `--runs <glob>`。手順書 Step 6 の ①〜③（P2・単一グループ・区間集合一致）を両群に当て、出力: 群ごとの x̄ / s、プール σ̂ / CI / df / $F$ 比、$c(N)$ / $c(\infty)$、**合否**（CI 上限 ≤ $c(N)$）、非プール版の併記、`runs_needed_ci`、日ごとの群平均（`meta.json` の bag 開始時刻から日を切る）、`regress_gap` の帯チェック。**判定（Δ の有意性・提案）はしない** |
 | 0-5 | `regress_gap` 帯 | `sfagg/sections.py` `meta.qc.regress_gap_band`（新規、**warn バケツ**。fatal に入れない） + `sfagg/aggregate.py` で走行の `regress_gap` が帯外なら `warnings` に追記 | §2.6 の値を `sf_measurement_sections_{sw,ne}_a4_53_a9_53.yaml` に書く |
-| 0-6 | `baseline_sw.json` / `baseline_ne.json` | `speed_scale_place_dependency/` | §2.1 の値。`sf_sigma_run.py --write-baseline runs_sw53_pa/*.run.json` で生成できるようにする（手で書かない） |
+| 0-6 | `baseline_sw.json` / `baseline_ne.json` | `track_speed_scale_factor/` | §2.1 の値。`sf_sigma_run.py --write-baseline runs_sw53_pa/*.run.json` で生成できるようにする（手で書かない） |
 | 0-7 | テスト | `test_sfagg_stats.py`（合成）、`test_sfagg_stats_real.py`（実データ） | §5 V-B1 / V-B2 / V-B3 |
 
 **設計不変条件（触らない）**: `fatal_materials()` の材料、`WINDOW_KEYS`、`ESTIMATORS`、`REQUIRED_COLUMNS`、`test_sfagg_sections.py::test_matches_impl0`。**Step 0 の変更で `config_fingerprint` が 1 つでも動いたら設計ミス**（V-B2 で検出する）。`meta.qc` を warn バケツに置くのはこのため。
@@ -245,17 +245,17 @@ $N_{base}$ を上げる効きは $N_{base} \simeq N$ で飽和する。$N$ が 1
 ### 4.3 Step 2 — 走行ごとの処理
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 MAP=~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
 
 # (a) リプレイ: launch_replay_localization/replay_list.txt に追記 → run_replay_list.sh（07-23 と同じ設定）
 # (b) 構成の確認（fingerprint が d76a3af…/7b4abf2… と一致すること）
-python3 -m sfagg.config --sections sf_measurement_sections_sw_a4_53_a9_53.yaml --map $MAP
+python3 -m sfagg.config --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml --map $MAP
 # (c) Stage 1 / Stage 2（Phase A と同じ。--delta-ms は無い）
-python3 sf_extract_run.py --bag <record_replay 内側> --sections sf_measurement_sections_sw_a4_53_a9_53.yaml \
-    --map $MAP --run-id <id> -o runs_sw53_pb
-python3 sf_aggregate_run.py --sections sf_measurement_sections_sw_a4_53_a9_53.yaml \
-    --passes runs_sw53_pb/<id>.passes.csv -o runs_sw53_pb
+python3 sf_extract_run.py --bag <record_replay 内側> --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml \
+    --map $MAP --run-id <id> -o results/runs/runs_sw53_pb
+python3 sf_aggregate_run.py --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml \
+    --passes results/runs/runs_sw53_pb/<id>.passes.csv -o results/runs/runs_sw53_pb
 # (d) δ QC（取得日ごとに 1 本）
 python3 sf_delta_identity.py lag --bag <同上> ...
 # (e) 帯チェックは Stage 2 の warnings に出る。外れたら足す前に原因を見る
@@ -266,8 +266,8 @@ python3 sf_delta_identity.py lag --bag <同上> ...
 ### 4.4 Step 3 — 中間評価と最終判定
 
 ```bash
-python3 sf_sigma_run.py --baseline baseline_sw.json --runs 'runs_sw53_pb/*.run.json'
-python3 sf_sigma_run.py --baseline baseline_ne.json --runs 'runs_ne53_pb/*.run.json'
+python3 sf_sigma_run.py --baseline results/baseline/baseline_sw.json --runs 'results/runs/runs_sw53_pb/*.run.json'
+python3 sf_sigma_run.py --baseline results/baseline/baseline_ne.json --runs 'results/runs/runs_ne53_pb/*.run.json'
 ```
 
 5 本目で §3.4 の表に当てる。最終判定は手順書 §5 のチェックリスト 14 項目を実施記録に埋める。窓位置掃引（`sf_window_sensitivity.py --mode groupest --stride 2`）は判定群を含めて回し直し、11/11 が維持されることを確認する。

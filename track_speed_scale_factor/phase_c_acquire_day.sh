@@ -255,9 +255,9 @@ do_measure() {
     echo
     echo "---------- σ_run 評価 ----------"
     echo "=== SW ==="
-    python3 "$SPD/sf_sigma_run.py" --baseline baseline_sw.json --runs 'runs_sw53_pb/*.run.json' 2>&1 | tail -22
+    python3 "$SPD/sf_sigma_run.py" --baseline results/baseline/baseline_sw.json --runs 'results/runs/runs_sw53_pb/*.run.json' 2>&1 | tail -22
     echo "=== NE ==="
-    python3 "$SPD/sf_sigma_run.py" --baseline baseline_ne.json --runs 'runs_ne53_pb/*.run.json' 2>&1 | tail -22
+    python3 "$SPD/sf_sigma_run.py" --baseline results/baseline/baseline_ne.json --runs 'results/runs/runs_ne53_pb/*.run.json' 2>&1 | tail -22
     echo
     echo "---------- 路面判定・気温補正した日平均 ----------"
     if [ -f "$WEATHER_CSV" ]; then
@@ -274,7 +274,7 @@ import glob, json, os, sys
 base, day = sys.argv[1], sys.argv[2]
 out = []
 for g in ("sw", "ne"):
-    for f in sorted(glob.glob(os.path.join(base, "runs_%s53_pb" % g, day + "_*.run.json"))):
+    for f in sorted(glob.glob(os.path.join(base, "results", "runs", "runs_%s53_pb" % g, day + "_*.run.json"))):
         d = json.load(open(f))
         if d.get("p2_verdict"):
             out.append(d["run_id"].split("_")[1])

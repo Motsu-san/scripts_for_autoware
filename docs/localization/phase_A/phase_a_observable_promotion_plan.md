@@ -2,7 +2,7 @@
 
 > **作成**: 2026-09-11
 > **位置づけ**: [σ_eff 目標達成への道筋](../sigma_run/speed_scale_estimator_sigma_eff_roadmap.md) §4 の **Phase A** の実行計画。
-> **対象ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/`（本リポジトリ）
+> **対象ツール**: `~/scripts_for_autoware/track_speed_scale_factor/`（本リポジトリ）
 > **前提**: [実施記録 §18](../sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md) の採用判断（ユーザー確認済み）と、[σ_run の中身と改善余地 §5](../sigma_run/verify_speed_scale_estimator/sigma_run_composition_and_improvement.md) の推奨順序。
 > **状態**: **実施完了（2026-09-11）。** 結果は [Phase A 実施記録](phase_a_execution_record.md)。
 > 本計画書は**着手前の設計判断の記録として据え置く**（実測で変わった点は実施記録側に書く）。
@@ -202,12 +202,12 @@ git commit -m "chore: snapshot speed_scale_place_dependency before observable pr
 ### 検証コマンド（オラクル側。既に動く）
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 
 # V-A3 / V-A4 の期待値を作っているコマンド（= 既存の実測。再現確認に使う）
-python3 sf_window_sensitivity.py runs_sw53 --mode groupest --stride 2 \
+python3 sf_window_sensitivity.py results/runs/runs_sw53 --mode groupest --stride 2 \
     --deltas-ms=-,45.9 --estimators endpoint,regress_arc,regress
-python3 sf_window_sensitivity.py runs_ne53 --mode groupest --stride 2 \
+python3 sf_window_sensitivity.py results/runs/runs_ne53 --mode groupest --stride 2 \
     --deltas-ms=-,45.9 --estimators endpoint,regress_arc,regress
 
 # V-A7
@@ -215,7 +215,7 @@ python3 sf_window_sensitivity.py runs --mode groupest --stride 2 --min-n 2 \
     --deltas-ms=-,45.9 --estimators endpoint,regress_arc,regress
 
 # V-A2 の許容差の材料
-python3 sf_window_sensitivity.py runs_sw53 --mode selfcheck
+python3 sf_window_sensitivity.py results/runs/runs_sw53 --mode selfcheck
 ```
 
 ---

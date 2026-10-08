@@ -75,11 +75,11 @@ def test_r0_frozen_outputs() -> None:
     print("\n[R0] 統計層の移設で数値が動いていないこと（Phase C 09-17 の凍結出力との突合）")
     import sf_sigma_run as cli
     for g in ("sw", "ne"):
-        frozen = HERE / f"phase_c_sigma_run_{g}_20260917_dry.json"
-        runs = HERE / f"runs_{g}53_pb"
-        base = HERE / f"baseline_{g}.json"
-        road = HERE / "phase_c_road_state_20260917.json"
-        sections = HERE / f"sf_measurement_sections_{g}_a4_53_a9_53.yaml"
+        frozen = HERE / "results" / "analysis" / "phase_c" / f"phase_c_sigma_run_{g}_20260917_dry.json"
+        runs = HERE / "results" / "runs" / f"runs_{g}53_pb"
+        base = HERE / "results" / "baseline" / f"baseline_{g}.json"
+        road = HERE / "results" / "analysis" / "phase_c" / "phase_c_road_state_20260917.json"
+        sections = HERE / "results" / "sections" / f"sf_measurement_sections_{g}_a4_53_a9_53.yaml"
         if not (frozen.exists() and runs.is_dir() and base.exists() and road.exists()):
             skip(f"R0 {g}", "凍結出力か走行データが無い")
             continue

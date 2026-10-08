@@ -291,7 +291,7 @@ $$\text{要求 SF 精度} = \frac{\text{許容縦誤差}}{\text{DR 継続距離}
 
 ### 2.5 補足：カバレッジバイアスの実測
 
-`sf_map.csv`（`speed_scale_place_dependency/plot_speed_scale_factor_map.py` の出力。版管理外）から、走行間差にカバレッジの食い違いがどれだけ乗るかを算出した（セル単位の非重み平均、共通 70 セル）。
+`sf_map.csv`（`analyze_speed_scale_place_dependency/plot_speed_scale_factor_map.py` の出力。版管理外）から、走行間差にカバレッジの食い違いがどれだけ乗るかを算出した（セル単位の非重み平均、共通 70 セル）。
 
 | 量 | 走行1（326 セル） | 走行2（76 セル） | 走行間差（全セル） | 走行間差（共通70セル） | **カバレッジ由来** |
 |---|---|---|---|---|---|
@@ -345,4 +345,4 @@ $\varepsilon_{map}$ は日をまたいで一定なので、**同じ区間集合�
 - [推定車速 SF の場所依存性：実走 2 本による測定結果](speed_scale_estimator_place_dependency_measurement.md) — 本修正の出発点（§9-1「他のすべてに優先する」）、ノイズ床と検出力の限界
 - [臨海副都心トンネル走行における縦方向 6 m 位置ズレの調査まとめ](odaiba_tunnel_6m_longitudinal_error.md) — 区間別 SF 補正の実測、§2.3 の比較対象
 - [speed_scale_estimator における道路勾配の取り扱い調査まとめ](speed_scale_estimator_road_gradient_review.md) — 「加減速ゲートが無い」指摘の初出
-- `~/scripts_for_autoware/speed_scale_place_dependency/` — 解析ツール（本リポジトリ）
+- `~/scripts_for_autoware/analyze_speed_scale_place_dependency/` — 解析ツール（本リポジトリ）

@@ -3,7 +3,7 @@
 > **対象**: `speed_scale_estimator_offline_aggregation.md` の実装 #0〜#8 完了状態で、走行を積んで σ_run を実測するまでの手順。
 > **状態**: 2026-09-11 時点。**観測量は Phase A で `regress_arc` + δ に昇格済**（§0）。実装 #9（`sf_decide.py`）は**未着手**なので、σ_run の算出は `sfagg.stats` を直接叩く小スクリプトで行う。
 > **関連**: [オフライン集計・判定ツール設計](speed_scale_estimator_offline_aggregation.md) ／ [測定区間の抽出](speed_scale_estimator_measurement_section_extraction.md)
-> **ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/`
+> **ツール**: `~/scripts_for_autoware/track_speed_scale_factor/`
 
 ---
 
@@ -128,7 +128,7 @@ section_ids, total_length_m, aggregation, environment
 
 作業ディレクトリ:
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 SECTIONS=~/autoware_map/<map>/<version>/sf_measurement_sections.yaml
 MAP=~/autoware_map/<map>/<version>/lanelet2_map.osm
 ```
@@ -163,7 +163,7 @@ python3 -c "import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))['meta']['ma
 #### 0-b. Stage A（地図のみ）
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 M=~/autoware_map/<map>/<version>/lanelet2_map.osm
 
 python3 extract_sf_measurement_sections.py $M --sweep            # 閾値スイープ表だけ見る
@@ -318,7 +318,7 @@ python3 -m sfagg.config --run-json runs/*.run.json
 実装 #9（`sf_decide.py`）が未実装なので、`sfagg.stats` を直接使う。最小形:
 
 ```python
-# PYTHONPATH=~/scripts_for_autoware/speed_scale_place_dependency で実行
+# PYTHONPATH=~/scripts_for_autoware/track_speed_scale_factor で実行
 import glob, json
 from sfagg import config as sfcfg, stats as sfst
 
@@ -369,7 +369,7 @@ need = sfst.runs_needed(sr.sigma_run, 2e-4, N_BASE)    # σ_eff ≤ 0.02% に必
 > F 比・$c(N)$・合否・必要 N・日ごとの群平均・`regress_gap` 帯まで込みで出す:
 >
 > ```bash
-> cd ~/scripts_for_autoware/speed_scale_place_dependency
+> cd ~/scripts_for_autoware/track_speed_scale_factor
 > python3 sf_sigma_run.py --baseline baseline_sw.json --runs 'runs_sw53_pb/*.run.json' \
 >     --sections sf_measurement_sections_sw_a4_53_a9_53.yaml [--json report_sw.json]
 > # exit 0 = 完了条件（CI 上限 ≤ c(N)）を満たした / 1 = まだ / 2 = 同じ母集団でない

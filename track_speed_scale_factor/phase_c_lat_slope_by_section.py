@@ -140,7 +140,7 @@ def weighted(effs, names):
 
 def main():
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    data, meta = load("runs_ne53_latscan", WET_NE)
+    data, meta = load("results/runs/runs_ne53_latscan", WET_NE)
     secs = [s for s in ROUTE_ORDER if s in data] + [s for s in data if s not in ROUTE_ORDER]
     dry = {s: {k: r for k, r in v.items() if not r["wet"] and gate_ok(r)} for s, v in data.items()}
     dry_x = {s: {k: r for k, r in v.items() if k != OUTLIER} for s, v in dry.items()}   # 151355 除く
@@ -246,7 +246,7 @@ def main():
     # ---- 表 E -----------------------------------------------------------
     print("\n=== 表 E: 区間ごとの日効果（乾き・07-23 比・NE は 151355 除く） [%] ===")
     effs = {sec: day_effects({k: r["x"] for k, r in dry_x[sec].items()}) for sec in good}
-    sw_data, _ = load("runs_sw53", WET_SW)
+    sw_data, _ = load("results/runs/runs_sw53", WET_SW)
     for sec in ("sf_044", "sf_102"):
         if sec in sw_data:
             effs["SW " + sec] = day_effects({k: r["x"] for k, r in sw_data[sec].items() if not r["wet"] and gate_ok(r)})

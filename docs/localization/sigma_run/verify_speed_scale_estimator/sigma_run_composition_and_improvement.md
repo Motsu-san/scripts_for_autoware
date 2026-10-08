@@ -4,7 +4,7 @@
 > **前提**: [σ_run 測定の実施記録](sigma_run_odaiba_shinagawa_20260909.md) の §15（Step 1→2→3）と §16（窓依存性の感度解析）
 > **2026-09-10 追記**: **レバー 2 を実施した → 同 §17（δ の正体）。レバー 3 も実施した → 同 §18。**
 > 本稿の §4.2 / §4.3 / §5 に反映した。**レバー 1 と項目 H が実施不能と確定したので、§5 の順序は書き直してある**
-> **ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/sf_window_sensitivity.py`（`--mode estimator` を本稿で追加）
+> **ツール**: `~/scripts_for_autoware/track_speed_scale_factor/sf_window_sensitivity.py`（`--mode estimator` を本稿で追加）
 > **データ**: odaiba_shinagawa / 2026-07-23 の 14 走行（SW 7 / NE 7）。bag は開かず `trace.csv.gz` のみ
 
 ---
@@ -414,26 +414,26 @@ $D\sqrt{S}$ と δ で決まる。
 ## 7. 再現方法
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 
 # §4.3 推定量の比較（窓位置を振って平均する）
-python3 sf_window_sensitivity.py runs_ne_old1 --sections sf_057 \
+python3 sf_window_sensitivity.py results/runs/runs_ne_old1 --sections sf_057 \
     --mode estimator --stride 5 --widths 40,60,80,100
-python3 sf_window_sensitivity.py runs_sw53 --sections sf_044 --mode estimator --stride 5
+python3 sf_window_sensitivity.py results/runs/runs_sw53 --sections sf_044 --mode estimator --stride 5
 
 # §4.3 訂正 / §5 — 群レベルで δ × 推定量を同時に当てる（判定に使う数字そのもの）
-python3 sf_window_sensitivity.py runs_sw53 --mode groupest --stride 2 \
+python3 sf_window_sensitivity.py results/runs/runs_sw53 --mode groupest --stride 2 \
     --deltas-ms=-,45.9,52 \
     --estimators endpoint,regress,regress_arc,endavg_arc,gls_arc,theilsen,nointercept_arc
 python3 sf_window_sensitivity.py runs --mode groupest --stride 2 --min-n 2 \
     --deltas-ms=-,45.9 --estimators endpoint,regress_arc,regress   # odaiba_rinkai (N=2)
 
 # §2 分解の材料（1/D フィットと σ_∞ の上限）
-python3 sf_window_sensitivity.py runs_ne_old1 --sections sf_057 --mode width --stride 5
-python3 sf_window_sensitivity.py runs_sw53 --sections sf_044 --mode width --stride 5 --delta-ms 45.9
+python3 sf_window_sensitivity.py results/runs/runs_ne_old1 --sections sf_057 --mode width --stride 5
+python3 sf_window_sensitivity.py results/runs/runs_sw53 --sections sf_044 --mode width --stride 5 --delta-ms 45.9
 
 # §1 再現成分 / 非再現成分の分離
-python3 sf_window_sensitivity.py runs_ne_old1 --sections sf_057 --mode offset --step 2
+python3 sf_window_sensitivity.py results/runs/runs_ne_old1 --sections sf_057 --mode offset --step 2
 ```
 
 | ファイル | 内容 |

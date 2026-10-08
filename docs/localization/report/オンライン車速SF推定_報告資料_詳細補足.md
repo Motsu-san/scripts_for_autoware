@@ -228,7 +228,7 @@ $R$ = 20.0（$\sigma_z$ = 4.5 m/s）は実測残差から逆算して**約600倍
 
 ### G.1 測定の設計
 
-ノードのタイマループをオフラインで忠実に再現するツール（`speed_scale_place_dependency/`、本リポジトリ）を作成し、Odaiba/臨海副都心の同一ルートを**別時期に走行した2本**のデータで比較。
+ノードのタイマループをオフラインで忠実に再現するツール（`analyze_speed_scale_place_dependency/`、本リポジトリ）を作成し、Odaiba/臨海副都心の同一ルートを**別時期に走行した2本**のデータで比較。
 
 | 走行 | ソース走行日 | pose 件数 | ティック数 | 採択数 | 採択率 |
 |---|---|---|---|---|---|
@@ -526,5 +526,5 @@ $$\text{要求 SF 精度} = \frac{\text{許容縦誤差}}{\text{DR 継続距離}
 - [speed_scale_estimator における道路勾配の取り扱い調査まとめ](investigations/speed_scale_estimator_road_gradient_review.md)
 - [臨海副都心トンネル走行における縦方向6m位置ズレの調査まとめ](investigations/odaiba_tunnel_6m_longitudinal_error.md)
 - [車輪速SF 要因別検証サマリ](investigations/sf_factors_summary.md) / [空気圧](investigations/tire_pressure_sf_validation.md) / [気温](investigations/temperature_sf_validation.md) / [摩耗](investigations/wear_sf_validation.md) / [積載](investigations/payload_sf_validation.md)
-- `~/scripts_for_autoware/speed_scale_place_dependency/` — 場所依存性の解析ツール（本リポジトリ）
+- `~/scripts_for_autoware/analyze_speed_scale_place_dependency/` — 場所依存性の解析ツール（本リポジトリ）
 - [analyze_pose_velocity_bias.py](../tools/analyze_pose_velocity_bias.py) — $v_{pose}$ バイアス計測スクリプト

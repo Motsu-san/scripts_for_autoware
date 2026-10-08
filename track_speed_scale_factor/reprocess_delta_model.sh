@@ -10,7 +10,7 @@
 set -u
 cd "$(dirname "$0")"
 MAP=${MAP:-$HOME/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm}
-DIRS=("$@"); [ ${#DIRS[@]} -eq 0 ] && DIRS=(runs_sw53_pa runs_ne53_pa runs_sw53_pb runs_ne53_pb)
+DIRS=("$@"); [ ${#DIRS[@]} -eq 0 ] && DIRS=(results/runs/runs_sw53_pa results/runs/runs_ne53_pa results/runs/runs_sw53_pb results/runs/runs_ne53_pb)
 for d in "${DIRS[@]}"; do
   bak="${d}.bak-delta-endpoint"
   if [ -e "$bak" ]; then echo "中止: $bak が既にある"; exit 2; fi
@@ -21,6 +21,8 @@ for d in "${DIRS[@]}"; do
     i=$((i+1)); rid=$(basename "$m" .meta.json)
     bag=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['bags']['bags'][0]['path'])" "$m")
     sec=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['sections']['path'])" "$m")
+    # 2026-10-07 の整理で sections.yaml は results/sections/ に移った。旧 meta.json は素のファイル名を持つ
+    [ -f "$sec" ] || sec="results/sections/$(basename "$sec")"
     [ -f "$bag" ] || { echo "[$d $i/$n] $rid SKIP: bag が無い $bag"; continue; }
     log=$(nice -n 19 python3 sf_extract_run.py --bag "$bag" --sections "$sec" --map "$MAP" --run-id "$rid" -o "$d" 2>&1) \
       || { echo "[$d $i/$n] $rid extract 失敗"; echo "$log" | tail -3; continue; }

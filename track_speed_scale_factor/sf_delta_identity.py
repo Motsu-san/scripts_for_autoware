@@ -549,7 +549,7 @@ def mode_accuracy(a) -> None:
     for grp, (dirname, rids) in (("SW", ("runs_sw53", SW)), ("NE", ("runs_ne53", NE))):
         rows = []
         for rid in rids:
-            p = TOOL / dirname / f"{rid}.passes.csv"
+            p = TOOL / "results" / "runs" / dirname / f"{rid}.passes.csv"
             with open(p) as f:
                 for r in csv.DictReader(f):
                     if r["found"] not in ("True", "true", "1"):

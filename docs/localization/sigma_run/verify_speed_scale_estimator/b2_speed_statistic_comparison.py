@@ -13,7 +13,7 @@
 import sys, os, glob, csv
 from pathlib import Path
 import numpy as np
-TOOL = os.path.expanduser("~/scripts_for_autoware/speed_scale_place_dependency")
+TOOL = os.path.expanduser("~/scripts_for_autoware/track_speed_scale_factor")
 sys.path.insert(0, TOOL)
 import rescore_sf_sections_arc as R
 from sfagg import sections as sfsec, environment as sfenv
@@ -59,7 +59,7 @@ def extra_stats(sec, run, cfg):
 out = []
 for cand, tag in [("candidates_odaiba_shinagawa_2231.yaml", "30/100"),
                   ("candidates_odaiba_shinagawa_2231_a4_53_a9_53.yaml", "53/53")]:
-    ss = sfsec.load_sections(f"{TOOL}/{cand}")
+    ss = sfsec.load_sections(f"{TOOL}/results/sections/{cand}")
     secs = list(ss.sections) if hasattr(ss, "sections") else list(ss)
     for grp, rids in [("SW", SW), ("NE", NE)]:
         runs = load_runs(rids)

@@ -28,7 +28,7 @@ SECS = [("ne", "sf_101"), ("sw", "sf_044"), ("sw", "sf_102")]
 def load(grp, sec, suffix):
     rows = []
     for tag in ("pa", "pb"):
-        for f in sorted(glob.glob(f"runs_{grp}53_{tag}{suffix}/*.passes.csv")):
+        for f in sorted(glob.glob(f"{'results/_backup' if suffix else 'results/runs'}/runs_{grp}53_{tag}{suffix}/*.passes.csv")):
             rid = os.path.basename(f).split(".")[0]
             if tag == "pa":
                 rid = "0723_" + rid

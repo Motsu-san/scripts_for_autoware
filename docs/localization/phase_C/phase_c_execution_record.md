@@ -65,7 +65,7 @@
 | 07-30 | 10 本 | 10 本 |
 | 07-21 | 18 本、2.45 h（1 本 343〜658 s、平均 489 s） | 18 本、2.42 h（1 本 339〜651 s、平均 485 s） |
 
-07-21 は取得から測定までを [`phase_c_acquire_day.sh`](../../../speed_scale_place_dependency/phase_c_acquire_day.sh)（新規、§7.1）で通した。
+07-21 は取得から測定までを [`phase_c_acquire_day.sh`](../../../track_speed_scale_factor/phase_c_acquire_day.sh)（新規、§7.1）で通した。
 ダウンロードは 5 h 54 min。1 段目の後に原本 mcap を削除している（`--rm-mcap-after-stage1`）。
 
 ---
@@ -235,7 +235,7 @@ P2 の全ゲートを通っているが、区間内の最低速度が **8.87 m/s
 | SW `sf_102` | −0.261 | +0.055 | −0.031 | +0.193 | +0.027 |
 
 ~~同一区間で日ごとに符号が反転する以上、車両や区間の性質ではない。Phase B §8.3（走り方・横位置）と本計画 §2.1（車速依存）が棄却されたのと同じ形で、区間固有・日固有の交絡である。~~
-（この表は端点式 δ の値・雨中込み・P2 不採用込みの全通過。[`phase_c_lat_corr_by_day.py`](../../../speed_scale_place_dependency/phase_c_lat_corr_by_day.py) `--runs-suffix .bak-delta-endpoint` で 3 桁まで再現できる。）
+（この表は端点式 δ の値・雨中込み・P2 不採用込みの全通過。[`phase_c_lat_corr_by_day.py`](../../../track_speed_scale_factor/phase_c_lat_corr_by_day.py) `--runs-suffix .bak-delta-endpoint` で 3 桁まで再現できる。）
 
 **乾いた走行で引き直す（現行の回帰勾配ベース δ、C-ex §10）。** 雨中として除くのは 07-28 の 15〜17 時（計画 §2.3）に走った NE `150842` `154506` `162208`、SW `150229` `153028` `161354` の 6 本。
 SW `153028` は P2 不採用だが元の表に入っていたので同じ扱いで集計し、雨中として外す。
@@ -504,7 +504,7 @@ distance_initial_to_result 中央値 0.137 m（他 0.063〜0.158 m）で、ど�
 
 ## 12. 実施 — §10.3-7 日内 σ_run の想定見直しと必要 N の再試算（09-17）
 
-数値は [`phase_c_within_day_sigma.py`](../../../speed_scale_place_dependency/phase_c_within_day_sigma.py)（新規）の表 A〜D。
+数値は [`phase_c_within_day_sigma.py`](../../../track_speed_scale_factor/phase_c_within_day_sigma.py)（新規）の表 A〜D。
 出力は `phase_c_within_day_sigma_20260917.json`。入力は `runs_{sw,ne}53_{pa,pb}` の P2 合格（δ 修正後、C-ex §10）で、
 雨中・ウェットの判定は計画 §2.4 の既定方針（`default`。07-28 15〜17 時の SW 2 本 / NE 3 本が落ちる）。
 **ベースライン json も run.json も書いていない。** $N_{base}$ は 7 のまま（§10.1）。表 C の他の $N_{base}$ は計画 §0.6 と同じ感度の試算で、変える提案ではない。

@@ -57,13 +57,13 @@ def main():
 
     base = {}
     for g in ("sw", "ne"):
-        p = os.path.join(BASE, "baseline_%s.json" % g)
+        p = os.path.join(BASE, "results", "baseline", "baseline_%s.json" % g)
         if os.path.exists(p):
             base[g] = json.load(open(p))
 
     rows = []
     for g in ("sw", "ne"):
-        pat = os.path.join(BASE, "runs_%s53_%s" % (g, a.tag), a.day + "_*.run.json")
+        pat = os.path.join(BASE, "results", "runs", "runs_%s53_%s" % (g, a.tag), a.day + "_*.run.json")
         for f in sorted(glob.glob(pat)):
             d = json.load(open(f))
             b = base.get(g, {})

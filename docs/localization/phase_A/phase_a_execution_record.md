@@ -2,7 +2,7 @@
 
 > **実施**: 2026-09-11
 > **計画書**: [Phase A 実行計画](phase_a_observable_promotion_plan.md)
-> **対象ツール**: `~/scripts_for_autoware/speed_scale_place_dependency/`（本リポジトリ）
+> **対象ツール**: `~/scripts_for_autoware/track_speed_scale_factor/`（本リポジトリ）
 > **走行取得**: **無し。** 既存 bag 16 本（SW 7 / NE 7 / rinkai 2）を Stage 1 から通し直しただけ
 > **状態**: **完了。** 到達目標 7 件のうち 6 件を満たし、1 件（#4）は**判定値の読み方が計画時に誤っていた**ことが分かったので、実測に基づいて条件を書き直した（§3.5）
 
@@ -360,18 +360,18 @@ group_runs   = {同じ digest: ['A', 'B']}     mixed_config = False
 ## 6. 再現手順
 
 ```bash
-cd ~/scripts_for_autoware/speed_scale_place_dependency
+cd ~/scripts_for_autoware/track_speed_scale_factor
 
 # Stage 1（bag が要る。δ は sections.yaml から読む）
-python3 sf_extract_run.py --bag <bag> --sections sf_measurement_sections_sw_a4_53_a9_53.yaml \
-    --map <lanelet2_map.osm> --run-id <id> -o runs_sw53_pa
+python3 sf_extract_run.py --bag <bag> --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml \
+    --map <lanelet2_map.osm> --run-id <id> -o results/runs/runs_sw53_pa
 
 # Stage 2（--delta-ms は廃止。既定の推定量は regress_arc）
-python3 sf_aggregate_run.py --sections sf_measurement_sections_sw_a4_53_a9_53.yaml \
-    --passes 'runs_sw53_pa/*.passes.csv' -o runs_sw53_pa
+python3 sf_aggregate_run.py --sections results/sections/sf_measurement_sections_sw_a4_53_a9_53.yaml \
+    --passes 'results/runs/runs_sw53_pa/*.passes.csv' -o results/runs/runs_sw53_pa
 
 # オラクル（bag 不要。trace.csv.gz だけ）
-python3 sf_window_sensitivity.py runs_sw53 --mode groupest --stride 2 \
+python3 sf_window_sensitivity.py results/runs/runs_sw53 --mode groupest --stride 2 \
     --deltas-ms=-,45.9 --estimators endpoint,regress_arc,regress
 ```
 
