@@ -41,6 +41,7 @@ from typing import Optional, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sfagg import aggregate as sfagg2  # noqa: E402
 from sfagg import config as sfcfg  # noqa: E402
+from sfagg import runmeta as sfrm  # noqa: E402
 from sfagg import sections as sfsec  # noqa: E402
 
 # 走行採否そのものは `sfagg.aggregate` にある。ここは CLI と表示だけ。
@@ -217,6 +218,20 @@ def print_delta_qc(qc: dict) -> None:
 # ---------------------------------------------------------------------------
 # 本体
 # ---------------------------------------------------------------------------
+def _vehicle_meta(args, run_id: str) -> Optional[dict]:
+    """`--run-meta-dir` (= キャンペーンの `bags`) から 1 走行ぶんの車両メタを引く。
+
+    走行ごとに別ファイルなので、`--passes` に複数渡される CLI では**ディレクトリで受ける**。
+    規約は `bags/<day>/<run_id>/run_meta.json`。
+    """
+    if not getattr(args, "run_meta_dir", None):
+        return None
+    hits = sorted(Path(args.run_meta_dir).expanduser().glob(f"*/{run_id}/run_meta.json"))
+    if not hits:
+        return None
+    return sfrm.read_run_meta(hits[0])
+
+
 def aggregate_one(passes_path: Path, ss: sfsec.SectionSet,
                   params: sfsec.AggregationParams,
                   overrides: Sequence[tuple], args) -> tuple:
@@ -238,6 +253,13 @@ def aggregate_one(passes_path: Path, ss: sfsec.SectionSet,
     payload["generated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     payload["tool_version"] = tool_version()
     payload["elapsed_s"] = round(time.time() - t0, 4)
+
+    # 車両側メタ (車両 ID・地図版・Autoware 版・FW 版)。**fatal 材料には入れない** ——
+    # 入れると既存 run.json の config_fingerprint が全部動く。Stage 3 が
+    # グループ鍵の材料として読むだけで、observable は 1 ビットも変わらない。
+    vm = _vehicle_meta(args, tbl.run_id)
+    if vm:
+        payload[sfrm.VEHICLE_META_KEY] = vm
 
     out_dir = Path(args.output).expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -375,6 +397,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="runs/<run_id>.passes.csv (複数可 / glob 可)")
     ap.add_argument("-o", "--output", type=Path, default=Path("runs"),
                     help="出力ディレクトリ")
+    ap.add_argument("--run-meta-dir", type=Path, default=None,
+                    help="キャンペーンの bags ディレクトリ。走行ごとの車両メタ "
+                         "(地図版・車両 ID・Autoware 版) を run.json に載せる。"
+                         "**config_fingerprint は動かない**")
     ap.add_argument("--estimator", choices=sfagg2.ESTIMATORS,
                     default=sfagg2.DEFAULT_ESTIMATOR,
                     help="x̂_run の主推定量 (どれを選んでも 4 つとも run.json に残る)。"

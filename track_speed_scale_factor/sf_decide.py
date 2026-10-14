@@ -51,18 +51,29 @@ from sfagg import environment as sfenv  # noqa: E402
 from sfagg import ledger as sfled  # noqa: E402
 from sfagg import proposal as sfprop  # noqa: E402
 from sfagg import report as sfrep  # noqa: E402
+from sfagg import runmeta as sfrm  # noqa: E402
 from sfagg import sections as sfsec  # noqa: E402
 from sfagg import stats as sfst  # noqa: E402
 from sfagg.decide import (  # noqa: E402
-    JST, apply_road_state, band_check, bias_note, day_groups, evaluate, expand, group_action,
-    load_baseline, load_runs, mark, merge_groups, pct, population_issues, split_accept, x_of,
+    JST, apply_road_state, apply_temp_correction, band_check, bias_note, day_groups, evaluate,
+    PCD_DIGEST_MODES, annotate_runs, epoch_by_id, expand, group_action, load_baseline,
+    load_runs, mark, merge_groups, normalize_epochs, normalize_temp_spec,
+    pct, population_issues, split_accept, x_of,
 )
 
 EXIT = {"none": 0, "proposed": 1, "escalated": 3, "blocked": 4}
 
 POLICY_DEFAULTS: dict = {
     "population": {"wet_policy": "default", "min_days": 2,
-                   "require_same_config": True, "require_same_map": True},
+                   "require_same_config": True, "require_same_map": True,
+                   # ベースラインに使った走行を判定群から外す (Phase B 実行計画 §7-2)
+                   "exclude_baseline_runs": True,
+                   # 気温補正 (2026-10-13)。`None` なら主列で判定する = 従来どおり。
+                   # 書くと評価列が x_hat_run_tcorr になる。`beta_t_per_k` [1/K] と `t_ref_c` [℃]。
+                   "temperature_correction": None,
+                   # 車両が使った PCD 点群地図を母集団の鍵に入れるか (2026-10-14)。
+                   # require = 全走行が登録済みの版であることを要求 / ignore = 地図の軸を使わない
+                   "pcd_digest": "require"},
     "decision": {"k": sfst.DEFAULT_K, "min_runs": sfst.DEFAULT_MIN_RUNS,
                  "require_sigma_le_c_n": True, "max_step": 0.005,
                  "target": 2e-4, "ci_level": sfst.DEFAULT_CI_LEVEL,
@@ -87,6 +98,17 @@ def load_policy(path: Path) -> dict:
         raise SystemExit(f"エラー: {path} に groups: が無い（群ごとの baseline / runs / sections）")
     if out.get("write_target") != "global":
         raise SystemExit("エラー: write_target は global のみ（per_area は同時に動かさない＝二重補正ガード）")
+    # **未知キーは素通しする実装**なので、使うキーはここで明示的に検証する
+    # (書き間違いが黙って無視されると「補正したつもりで補正していない」が起こる)。
+    out["population"]["temperature_correction"] = normalize_temp_spec(
+        out["population"].get("temperature_correction"))
+    # 測定エポックの宣言 (設計書 §6.4)。**policy_sha256 は decision 行に既にある**ので、
+    # ここに書けば宣言がバージョン管理と台帳の両方に残る。
+    out["epochs"] = normalize_epochs(out.get("epochs"))
+    mode = str(out["population"].get("pcd_digest", "require"))
+    if mode not in PCD_DIGEST_MODES:
+        raise SystemExit(f"エラー: population.pcd_digest は {PCD_DIGEST_MODES} のどれか: {mode!r}")
+    out["population"]["pcd_digest"] = mode
     return out
 
 
@@ -95,25 +117,88 @@ def resolve(base: Path, spec) -> Path:
     return p if p.is_absolute() else (base / p)
 
 
-def load_group(label: str, g: dict, root: Path, pol: dict, road: Optional[dict]) -> dict:
+def apply_runs_override(groups: dict, specs: Sequence[str]) -> dict:
+    """`--runs GROUP=SPEC` で policy の `groups.<g>.runs` を差し替える。
+
+    policy の `runs:` は glob なので**実行時に存在する走行を全部拾う**。
+    日次キャンペーンのように「その日までの走行」で判定したい呼び出し側が、
+    自分で母集団を決められるようにするための口（`sf_campaign.py` の `step_decide()`）。
+    同じ群を複数回指定したら足し合わせる。**知らない群名は黙って捨てずに落とす**
+    —— 綴り間違いが「policy の glob のまま判定された」に化けるのが一番まずい。
+    """
+    out = {label: dict(g) for label, g in groups.items()}
+    seen: set[str] = set()
+    for spec in specs:
+        label, sep, value = str(spec).partition("=")
+        label, value = label.strip(), value.strip()
+        if not sep or not label:
+            raise SystemExit(f"エラー: --runs は GROUP=SPEC の形で渡す（受け取った: {spec!r}）")
+        if label not in out:
+            raise SystemExit(f"エラー: --runs の群 {label!r} は policy に無い"
+                             f"（ある群: {', '.join(sorted(out)) or 'なし'}）")
+        if label not in seen:
+            out[label]["runs"] = []        # **policy の glob には戻さない**
+            seen.add(label)
+        if value:
+            out[label]["runs"].append(value)
+    return out
+
+
+def load_group(label: str, g: dict, root: Path, pol: dict, road: Optional[dict],
+               vehicle_meta: Optional[dict] = None) -> dict:
     """1 群ぶんの母集団を作る。同じ母集団として足せなければ SystemExit(2)。"""
-    column = "x_hat_run"                       # 判定は主列で行う（計画 §2.8、申し送り 8）
+    # 判定は主列で行う（計画 §2.8、申し送り 8）。**横位置補正は併記のままで、ここは変えない。**
+    # 気温補正だけは policy で切り替える（2026-10-13）—— 区間共通の乗算変化なので
+    # 走行代表値に当てても区間ごとに当てても等価で、Δ に乗る気温バイアスを消せる。
+    temp_spec = pol["population"].get("temperature_correction")
+    column = "x_hat_run_tcorr" if temp_spec is not None else "x_hat_run"
     baseline_doc = load_baseline(resolve(root, g["baseline"]))
+    if column == "x_hat_run_tcorr" and not baseline_doc.get("x_hat_runs_tcorr"):
+        raise SystemExit(f"エラー: [{label}] {g['baseline']} に x_hat_runs_tcorr が無い "
+                         "(2026-10-13 より前のベースライン)。ベースラインを凍結し直すこと "
+                         "(sf_campaign.py --redo baseline)")
     base_runs = [{"run_id": rid, "x_hat_run": x, "p2_verdict": True,
                   "x_hat_run_latcorr": (baseline_doc.get("x_hat_runs_latcorr") or {}).get(rid),
+                  "x_hat_run_tcorr": (baseline_doc.get("x_hat_runs_tcorr") or {}).get(rid),
+                  "temperature_correction": baseline_doc.get("temperature_correction"),
                   "lateral_correction": baseline_doc.get("lateral_correction"),
                   "estimator": baseline_doc.get("estimator"),
                   "config_fingerprint": baseline_doc.get("config_fingerprint"),
                   "sections_used": baseline_doc.get("sections_used"),
+                  "sections_geometry_sha256": baseline_doc.get("sections_geometry_sha256"),
                   "aggregation": {"delta_ms": baseline_doc.get("delta_ms")},
                   "regress_gap": None, "_path": str(g["baseline"]), "_sha256": "",
                   "_date": (baseline_doc.get("run_dates") or {}).get(rid)}
                  for rid, x in baseline_doc["x_hat_runs"].items()]
 
     specs = g["runs"] if isinstance(g["runs"], list) else [g["runs"]]
+    # `--runs g1=` で空にした群は走行 0 本。`load_runs([])` は空を返すので、
+    # そのまま N=0 として `blocked`（N 不足）になる —— これが正しい挙動。
+    # **採否は主列で決める。** `x_hat_run_tcorr` は run.json に無く、この後 `apply_temp_correction`
+    # が注入する列なので `split_accept` には渡せない。
     cur_runs, rejected = split_accept(load_runs(expand([str(resolve(root, s)) for s in specs])),
-                                      column)
+                                      "x_hat_run" if column == "x_hat_run_tcorr" else column)
     pp = pol["population"]
+
+    # **ベースラインに使った走行は判定群から外す**（Phase B 実行計画 §7-2）。
+    # 同じ走行を両側に使うと
+    #   (a) Δ = x̄_cur − x̄_base の x̄_cur に x̄_base 自身が混ざって **Δ が縮む**
+    #       （重複が判定群の半分なら Δ はちょうど半分になる。摩耗を見逃す向き）、
+    #   (b) プールの df = N_base + N − 2 が独立標本を前提にしているので
+    #       **df を二重に数え**、σ̂ の CI と c(N) が実際より甘くなる、
+    #   (c) F = s_cur²/s_base² が相関して 1 に寄り、日間変動の警報が鈍る。
+    # 既存の Phase B-D は run を別ディレクトリに置いて重複ゼロで運用していたので、
+    # ここを入れても過去の判定は動かない（2026-10-08 に全群で確認）。
+    if pp.get("exclude_baseline_runs", True):
+        base_ids = {r["run_id"] for r in base_runs}
+        dup = [r for r in cur_runs if r.get("run_id") in base_ids]
+        if dup:
+            cur_runs = [r for r in cur_runs if r.get("run_id") not in base_ids]
+            rejected.extend((str(r.get("run_id")),
+                             "ベースラインに使った走行なので判定群から外す "
+                             "(Phase B 実行計画 §7-2)") for r in dup)
+            print(f"! [{label}] ベースラインと重なる {len(dup)} 本を判定群から外した: "
+                  f"{sorted(r.get('run_id') for r in dup)}", file=sys.stderr)
     if road is not None:
         cur_runs, road_rej, missing, wet_base = apply_road_state(
             cur_runs, base_runs, road, pp.get("wet_policy", "default"))
@@ -124,6 +209,26 @@ def load_group(label: str, g: dict, root: Path, pol: dict, road: Optional[dict])
         if wet_base:
             raise SystemExit(f"エラー: [{label}] ベースライン群に路面ルールで外れる走行がある: "
                              f"{wet_base}（ベースラインを取り直す話であって黙って外す話ではない）")
+
+    if column == "x_hat_run_tcorr":
+        # **判定群にだけ当てる。** ベースラインは凍結時の `x_hat_runs_tcorr` が正本。
+        cur_runs, miss_t = apply_temp_correction(cur_runs, road, temp_spec)
+        if miss_t:
+            cur_runs = [r for r in cur_runs if str(r.get("run_id")) not in set(miss_t)]
+            rejected.extend((rid, "--road-state に気温 (temp_c) が無いので気温補正が当てられない")
+                            for rid in miss_t)
+            print(f"! [{label}] 気温が無い {len(miss_t)} 本を判定群から外した: {miss_t}",
+                  file=sys.stderr)
+
+    # 母集団の鍵の後ろ 2 軸を差す（実装計画 §S3〜S5）。**run.json は書き換えない。**
+    epochs = pol.get("epochs") or []
+    annotate_runs(cur_runs, epochs=epochs, pcd_mode=pp.get("pcd_digest", "require"),
+                  vehicle_meta=vehicle_meta)
+    # ベースライン側は走行の実体が無いので、凍結時の値を戻す。**2026-10-14 より前の
+    # baseline.json には無い**ので、その場合は `NA` = その軸では比較しない。
+    for r in base_runs:
+        r[sfcfg.PCD_DIGEST_KEY] = baseline_doc.get("pcd_digest") or sfcfg.NA
+        r[sfcfg.EPOCH_ID_KEY] = baseline_doc.get("epoch_id") or sfcfg.NA
 
     issues = population_issues(base_runs, cur_runs, baseline_doc, column)
     if issues:
@@ -148,12 +253,19 @@ def load_group(label: str, g: dict, root: Path, pol: dict, road: Optional[dict])
     ev = evaluate([x_of(r, column) for r in base_runs], [x_of(r, column) for r in cur_runs],
                   target=dd["target"], ci_level=dd["ci_level"], min_runs=dd["min_runs"],
                   f_level=dd["f_level"], k=dd["k"], n_days=days["n_days"])
+    # 判定群のエポック（N 不足の理由に「宣言したから取り直し中」と書けるように）。
+    epoch_id = (cur_runs[0].get(sfcfg.EPOCH_ID_KEY) if cur_runs
+                else baseline_doc.get("epoch_id"))
+    epoch = epoch_by_id(epochs, str(epoch_id)) if epoch_id else None
     act = group_action(ev, min_runs=dd["min_runs"], min_days=pp.get("min_days", 2),
                        require_sigma_le_c_n=bool(dd.get("require_sigma_le_c_n", True)),
-                       max_step=dd.get("max_step"))
+                       max_step=dd.get("max_step"), epoch=epoch)
     return {"label": label, "baseline_doc": baseline_doc, "base_runs": base_runs,
             "cur_runs": cur_runs, "rejected": rejected, "band": band,
-            "bands": band_check(cur_runs, band), "days": days, "ev": ev, "action": act}
+            "bands": band_check(cur_runs, band), "days": days, "ev": ev, "action": act,
+            "epoch_id": str(epoch_id or sfcfg.NA), "epoch": epoch,
+            "group_key": sfcfg.format_group_key(
+                sfcfg.group_key(cur_runs[0] if cur_runs else base_runs[0]))}
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +334,10 @@ def decision_row(label: str, ev: dict, action: tuple[str, str], gr: Optional[dic
         "write_target": pol.get("write_target"), "old_value": old_value,
         "policy_sha256": policy_sha, "config_fingerprint": bd.get("config_fingerprint"),
         "estimator": bd.get("estimator"),
+        # 母集団の鍵の後ろ 2 軸。`config_fingerprint` だけでは**どの地図・どのエポックで
+        # 出した判定か**が台帳から読めない (2026-10-14)。
+        "epoch_id": (gr or {}).get("epoch_id"),
+        "pcd_digest": ((gr or {}).get("cur_runs") or [{}])[0].get(sfcfg.PCD_DIGEST_KEY),
     }
 
 
@@ -237,8 +353,23 @@ def merged_ev(evals: dict, merged: dict) -> dict:
             "delta": merged["delta"], "k": merged["k"], "dead_band": merged["dead_band"]}
 
 
+def _f_or_none(v) -> Optional[float]:
+    """`None` と NaN をそのまま通す（判定群が空の群で `float(None)` にしない）。"""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x
+
+
 def group_detail(gr: dict) -> dict:
-    """rationale に載せる 1 群ぶんの材料。"""
+    """rationale に載せる 1 群ぶんの材料。
+
+    **判定群が空（N=0）でも落ちないこと。** 日次キャンペーンは走行が 1 本も無い日にも
+    判定を回すので、`x_bar` や `sigma_*` が `None` のまま来る。以前はここで
+    `float(None)` にして例外になり、**`sf_decide.py` が exit 1 で終わる**ため、
+    呼び出し側（`sf_campaign.py`）が rc=1 を `proposed` と読み違えていた。
+    """
     ev, bd = gr["ev"], gr["baseline_doc"]
     secs: dict = {}
     for r in gr["cur_runs"]:
@@ -246,7 +377,8 @@ def group_detail(gr: dict) -> dict:
             secs.setdefault(sid, []).append(float(v))
     return {
         "n": ev["n"], "n_days": ev["n_days"], "n_base": ev["n_base"],
-        "x_hat_base": float(bd["x_hat_base"]), "x_bar": float(ev["sigma_cur"]["x_bar"]),
+        "x_hat_base": _f_or_none(bd.get("x_hat_base")),
+        "x_bar": _f_or_none((ev.get("sigma_cur") or {}).get("x_bar")),
         "sigma_run": ev["sigma_used"], "sigma_run_source": ev["sigma_used_source"],
         "sigma_run_df": ev["sigma_used_df"], "c_n": ev["c_n"], "c_inf": ev["c_inf"],
         "sigma_run_ci": [ev["sigma_pooled"]["sigma_run_ci_lo"], ev["sigma_used_ci_hi"]],
@@ -361,6 +493,14 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--json", type=Path, default=None, help="結果を JSON に書く")
     ap.add_argument("--k", type=float, default=None, help="デッドバンドの k（policy を上書き）")
     ap.add_argument("--min-runs", type=int, default=None, help="判定側 N の下限（policy を上書き）")
+    ap.add_argument("--runs", action="append", default=None, metavar="GROUP=SPEC",
+                    help="判定群の run.json を群ごとに上書きする（glob 可・複数指定可。"
+                         "例: --runs g1='runs/g1/0406_*.run.json'）。"
+                         "**その日までの走行だけで判定したいとき**に使う —— policy の "
+                         "runs: は glob なので、実行時に存在する走行を全部拾ってしまう。"
+                         "同じ群を複数回指定すると足し合わせる。"
+                         "SPEC を空（`--runs g1=`）にすると**その群は走行 0 本**"
+                         "（policy の glob には戻らない）")
     ap.add_argument("--allow-mixed-config", action="store_true",
                     help="config_fingerprint が割れた走行を混ぜる（事実はレポートと台帳に残る）")
     ap.add_argument("--emit-proposal", action="store_true",
@@ -372,6 +512,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--applied-by", default=None, help="--apply したときに台帳へ残す名前")
     ap.add_argument("--report", type=Path, default=None,
                     help="判定レポート（Markdown + HTML + 4 図）の出力先ディレクトリ（#11）")
+    ap.add_argument("--migrate-ledger", action="store_true",
+                    help="台帳の列定義が増えたとき、既存ファイルを新しいヘッダで書き直す"
+                         "（1 度だけ。行は 1 行も捨てない。元ファイルは .bak.<ts> に退避）")
     return ap
 
 
@@ -381,12 +524,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("エラー: --emit-proposal なしの --apply は拒否する（設計 §書き換え提案）。"
               "提案を出して人がレビューしてから適用すること", file=sys.stderr)
         return 2
+    if a.migrate_ledger:
+        if a.ledger is None:
+            print("エラー: --migrate-ledger には --ledger が要る", file=sys.stderr)
+            return 2
+        bak = sfled.Ledger(a.ledger).migrate_header()
+        print(f"[台帳] 列定義に合わせて書き直した（退避 {bak}）" if bak
+              else "[台帳] ヘッダは既に今の列定義と同じ（何もしない）")
+        return 0
     pol = load_policy(a.policy)
     root = a.policy.resolve().parent
     if a.k is not None:
         pol["decision"]["k"] = a.k
     if a.min_runs is not None:
         pol["decision"]["min_runs"] = a.min_runs
+    if a.runs:
+        pol["groups"] = apply_runs_override(pol["groups"], a.runs)
     policy_sha = sfled.sha256_of(a.policy)
 
     road = None
@@ -394,7 +547,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if rs:
         road = json.loads(resolve(root, rs).read_text(encoding="utf-8"))
 
-    groups = {label: load_group(label, g, root, pol, road)
+    # 走行ごとの車両メタ (地図版)。`run.json` に `vehicle_meta` があればそちらが優先で、
+    # 無い走行 (2026-10-14 より前の Stage 2) のためにキャンペーンの `run_meta.json` を拾う。
+    vehicle_meta = None
+    if pol["population"].get("pcd_digest", "require") != "ignore":
+        specs: list[str] = []
+        for g in pol["groups"].values():
+            rr = g["runs"] if isinstance(g["runs"], list) else [g["runs"]]
+            specs += [str(resolve(root, s)) for s in rr]
+        vehicle_meta = sfrm.load_for_runs(expand(specs))
+
+    groups = {label: load_group(label, g, root, pol, road, vehicle_meta)
               for label, g in pol["groups"].items()}
     evals = {g: groups[g]["ev"] for g in groups}
     actions = {g: groups[g]["action"] for g in groups}
@@ -442,6 +605,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ts = sfled.now_ts()
     led = sfled.Ledger(a.ledger) if (a.ledger is not None and not a.no_ledger) else None
     if led is not None:
+        # **宣言を台帳に残す**（設計書 §6.4.4 の 2）。冪等なので毎日呼んでよい。
+        for e in pol.get("epochs") or []:
+            if led.append_epoch(e, ts=ts) is not None:
+                print(f"[台帳] epoch 行を追記: {e['id']} "
+                      f"({e['started']:%Y-%m-%d} / {e['reason']} / {e['declared_by']})")
         for label, gr in groups.items():
             n, skipped = led.append_runs(gr["cur_runs"], label=label, road=road, ts=ts)
             print(f"[台帳] {label}: run 行 {n} 本追記"
@@ -493,6 +661,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "tool": "sf_decide.py",
             "generated_at": datetime.now(tz=JST).isoformat(timespec="seconds"),
             "policy": str(a.policy), "policy_sha256": policy_sha,
+            # **何の列で判定したか**を残す。気温補正は fingerprint に入れていない
+            # (x_hat_run を動かさない) ので、後から追えるのはここだけ。
+            "x_column": ("x_hat_run_tcorr"
+                         if pol["population"].get("temperature_correction") else "x_hat_run"),
+            "temperature_correction": pol["population"].get("temperature_correction"),
             "groups": {g: {"evaluation": groups[g]["ev"],
                            "action": groups[g]["action"][0], "reason": groups[g]["action"][1],
                            "run_ids": [str(r["run_id"]) for r in groups[g]["cur_runs"]],
@@ -505,5 +678,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return EXIT[merged["action"]]
 
 
+def _main() -> int:
+    """台帳の未移行だけは**トレースバックではなく入力不正 (exit 2)** として出す。
+
+    `sf_campaign.py` は本スクリプトを子プロセスで呼ぶので、ここで握らないと
+    日次のログに Python のスタックが出るだけになり、何をすればよいか読めない。
+    """
+    try:
+        return main()
+    except sfled.LedgerSchemaError as e:
+        print(f"エラー: {e}", file=sys.stderr)
+        return 2
+    except SystemExit as e:
+        # **`raise SystemExit("エラー: …")` は Python では exit 1 になる。**
+        # だがこのスクリプトの 1 は `proposed`（提案あり）で、意味が正反対になる
+        # —— 母集団が割れて止まったのに「書き換えを提案した」と読まれる。
+        # 冒頭の docstring が約束している「2 = 入力が同じ母集団でない・設定が不正」に揃える。
+        # argparse の SystemExit は int（--help が 0、引数不正が 2）なのでそのまま通す。
+        if isinstance(e.code, str):
+            print(e.code, file=sys.stderr)
+            return 2
+        raise
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_main())

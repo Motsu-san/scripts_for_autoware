@@ -110,7 +110,7 @@ import math
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Mapping, Optional, Sequence
+from typing import Iterable, Mapping, NamedTuple, Optional, Sequence
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -964,10 +964,44 @@ def fingerprint_of(run: Mapping) -> Optional[str]:
 
 
 UNKNOWN = "(unknown)"
+# 「この軸は効かせない」を表す値。鍵の要素を増やしても**既存の群が割れない**ように、
+# 注入が無ければ全要素がこれになる (= 2 要素時代と同じ分かれ方)。
+NA = "-"
+
+# 走行 dict に後から差す鍵の材料。run.json には無い値なので、Stage 3 が解決して注入する
+# (`sfagg.decide.annotate_runs`)。`_date` と同じ流儀で、保存される run.json は汚さない。
+PCD_DIGEST_KEY = "_pcd_digest"
+EPOCH_ID_KEY = "_epoch_id"
 
 
-def group_key(r: Mapping) -> str:
-    """`"<config_fingerprint>@<estimator>"`。**グループ分けの鍵はこの組。**
+class GroupKey(NamedTuple):
+    """Stage 3 の母集団の鍵。**この 4 つが揃って初めて「同じ条件」**。
+
+    | 要素 | 何を押さえるか | どこから |
+    |---|---|---|
+    | `fingerprint` | 区間幾何・LL2・重み・δ・環境・pose の出どころ | run.json |
+    | `estimator` | 観測量そのもの (arc / regress_arc …) | run.json |
+    | `pcd_digest` | **車両が使った PCD 点群地図の内容** | `map_digests.yaml` |
+    | `epoch_id` | 宣言された測定エポック (整備・キャリブ・NDT) | `policy.yaml` |
+
+    後ろ 2 つは 2026-10-14 に足した (設計書 §6.4 / 実装計画 §S3)。
+    **`config_fingerprint` には入れていない。** 入れると既存 1,230 走行の digest が
+    全部動いてベースラインを凍結し直すことになるのに対し、鍵に足すだけなら
+    レジストリや宣言を後から直しても **Stage 3 を回すだけ**で済む
+    (車両の bag は後日消えるので、再ダウンロードを前提にできない)。
+    """
+
+    fingerprint: str
+    estimator: str
+    pcd_digest: str = NA
+    epoch_id: str = NA
+
+    def __str__(self) -> str:
+        return format_group_key(self)
+
+
+def group_key(r: Mapping) -> GroupKey:
+    """走行 1 本の鍵。
 
     `estimator` を混ぜる理由 —— `sfagg.aggregate` の `ESTIMATORS` の注記のとおり、
     **`estimator` は意図的に `config_fingerprint` の材料に入れていない**
@@ -978,66 +1012,152 @@ def group_key(r: Mapping) -> str:
     digest だけで束ねると、同じ `runs/` に貯まった `--estimator arc` の run.json と
     既定 (`regress_arc`) の run.json が 1 グループになり、**観測量が違う x̂_run
     (端点比で 0.01〜0.02% 違う) が黙って一緒に平均される。**
+
+    `pcd_digest` / `epoch_id` は注入されていなければ `NA` になり、鍵の分かれ方は
+    2 要素時代と一致する。
     """
-    return f"{fingerprint_of(r) or UNKNOWN}@{r.get('estimator') or UNKNOWN}"
+    return GroupKey(fingerprint_of(r) or UNKNOWN,
+                    str(r.get("estimator") or UNKNOWN),
+                    str(r.get(PCD_DIGEST_KEY) or NA),
+                    str(r.get(EPOCH_ID_KEY) or NA))
 
 
-def split_group_key(key: str) -> tuple[str, str]:
-    """`group_key()` の逆。`(digest, estimator)`。"""
-    digest, _, est = str(key).rpartition("@")
-    return (digest or UNKNOWN), (est or UNKNOWN)
+def format_group_key(key, *, full: bool = True) -> str:
+    """鍵の文字列化。
+
+    `full=False` は**旧形式（2 要素）**。`baseline.json` の `group_key` はこちらで書く
+    —— 後ろ 2 軸は `pcd_digest` / `epoch_id` として別キーに持たせてあり、
+    1 つの文字列に 4 つ詰めると**既存の凍結出力とバイト一致しなくなる**（R0 の回帰）。
+    """
+    k = as_group_key(key)
+    if not full:
+        return f"{k.fingerprint}@{k.estimator}"
+    return "@".join((k.fingerprint, k.estimator, k.pcd_digest, k.epoch_id))
 
 
-def describe_group_key(key: str, n: int = 16) -> str:
-    """表示用。`"d76a3af379dbc358... / regress_arc"`。"""
-    digest, est = split_group_key(key)
-    return f"{short(digest, n)}... / {est}"
+def as_group_key(key) -> GroupKey:
+    """`GroupKey` / 文字列のどちらでも `GroupKey` にする。
+
+    **旧形式 (2 要素 `"<digest>@<estimator>"`) を受ける。** 2026-10-14 より前に
+    凍結した baseline.json がその形なので、読めなくなると全ベースラインが無効になる。
+    足りない要素は `NA` (= その軸では比較しない) として埋める。
+    """
+    if isinstance(key, GroupKey):
+        return key
+    parts = str(key).split("@")
+    if len(parts) == 2:
+        return GroupKey(parts[0] or UNKNOWN, parts[1] or UNKNOWN)
+    if len(parts) == 4:
+        return GroupKey(*(p or NA for p in parts))
+    return GroupKey(str(key), UNKNOWN)
 
 
-def group_runs(runs: Iterable[Mapping]) -> dict[str, list[str]]:
+def same_group_key(a, b) -> bool:
+    """2 つの鍵が同じ母集団を指すか。**旧形式との比較は共通する軸だけで行う。**
+
+    旧形式のベースラインは `pcd_digest` / `epoch_id` を知らない。それを不一致として
+    扱うと、改修した瞬間に既存のベースラインが全部弾かれる。知らない軸は `NA` で
+    入っているので、**どちらかが `NA` の軸は比較しない**。
+    """
+    ka, kb = as_group_key(a), as_group_key(b)
+    for x, y in zip(ka, kb):
+        if x == NA or y == NA:
+            continue
+        if x != y:
+            return False
+    return True
+
+
+def describe_group_key(key, n: int = 16) -> str:
+    """表示用。`"d76a3af379dbc358... / regress_arc / map 48d1bf4b / E2"`。"""
+    k = as_group_key(key)
+    out = f"{short(k.fingerprint, n)}... / {k.estimator}"
+    if k.pcd_digest != NA:
+        out += f" / map {short(k.pcd_digest, 8)}"
+    if k.epoch_id != NA:
+        out += f" / {k.epoch_id}"
+    return out
+
+
+def group_runs(runs: Iterable[Mapping]) -> dict[GroupKey, list[str]]:
     """`{group_key: [run_id, ...]}`。**鍵が 2 つ以上あれば混ぜてはいけない。**
 
     設計 §構成の同一性チェック: 「Stage 3 は `config_fingerprint` の異なる走行を
     黙って混ぜない。混ぜるには `--allow-mixed-config` を明示し、その事実が
     レポートと台帳の両方に残る」。この関数はその判断材料だけを作る。
-    鍵は `config_fingerprint` **と `estimator` の組**（→ `group_key()`）。
     """
-    out: dict[str, list[str]] = {}
+    out: dict[GroupKey, list[str]] = {}
     for r in runs:
         out.setdefault(group_key(r), []).append(str(r.get("run_id") or ""))
     return out
 
 
+def group_clusters(runs: Iterable[Mapping]) -> list[tuple[GroupKey, list[str]]]:
+    """`group_runs()` を**両方が値を持つ軸だけ**で束ね直したもの。
+
+    鍵の軸を増やしたとき、古い資産 (2026-10-14 より前に凍結した baseline.json など) は
+    `pcd_digest` / `epoch_id` を知らず `NA` で入ってくる。それを exact 一致で割ると
+    **「ベースラインと判定群が別母集団」になって全部止まる**ので、知らない軸は比較しない
+    (`same_group_key`)。両方が値を持つ軸で食い違ったときだけ別クラスタになる。
+
+    `NA` はワイルドカードなので厳密には推移律が成り立たない。先に来たクラスタに
+    吸収させる貪欲法で、**実際に混ざるのは「古い資産 1 つ＋現行の鍵 1 つ」**という形だけ。
+    """
+    clusters: list[tuple[GroupKey, list[str]]] = []
+    for key, ids in group_runs(runs).items():
+        for i, (rep, members) in enumerate(clusters):
+            if same_group_key(rep, key):
+                # 情報量の多い方 (NA が少ない方) を代表にする。
+                better = key if sum(x == NA for x in key) < sum(x == NA for x in rep) else rep
+                clusters[i] = (better, members + ids)
+                break
+        else:
+            clusters.append((key, list(ids)))
+    return clusters
+
+
 def mixed_config(runs: Sequence[Mapping]) -> bool:
-    return len(group_runs(runs)) > 1
+    return len(group_clusters(runs)) > 1
 
 
 def explain_groups(runs: Sequence[Mapping]) -> list[str]:
-    """グループが割れた理由を、先頭のグループを基準に名指しする。"""
-    groups = group_runs(runs)
-    if len(groups) <= 1:
+    """グループが割れた理由を、先頭のグループを基準に名指しする。
+
+    束ね方は `group_clusters()` と揃える。**`group_runs()` の生の鍵で基準を選ぶと
+    `NA` の多い鍵 (古い baseline.json 由来) が基準になり**、「`-` から `E2` に変わった」
+    という読めない差分説明になる。
+    """
+    clusters = group_clusters(runs)
+    if len(clusters) <= 1:
         return []
-    by_key: dict[str, ConfigFingerprint] = {}
+    by_key: dict[GroupKey, ConfigFingerprint] = {}
     for r in runs:
         fp = from_payload(r.get("config"))
         if fp is not None:
             by_key.setdefault(group_key(r), fp)
-    keys = list(groups)
+    keys = [k for k, _ in clusters]
     base_key = keys[0]
     base = by_key.get(base_key)
-    base_est = split_group_key(base_key)[1]
     out = []
     for k in keys[1:]:
         label = describe_group_key(k)
-        digest, est = split_group_key(k)
-        # **推定量だけで割れている場合は digest の比較が空になる。** それを
-        # 「差分を説明できない」と報告すると原因を見失うので、先に名指しする。
-        if est != base_est:
+        # **推定量・地図・エポックだけで割れている場合は digest の比較が空になる。**
+        # それを「差分を説明できない」と報告すると原因を見失うので、先に名指しする。
+        same_fp = (k.fingerprint == base_key.fingerprint)
+        if k.estimator != base_key.estimator:
             out.append(f"{label}: 観測量 (estimator) が違う: "
-                       f"{base_est} -> {est}。x̂_run は推定量ごとに別の量なので、"
-                       f"同じ母集団として平均できない")
-            if digest == split_group_key(base_key)[0]:
-                continue
+                       f"{base_key.estimator} -> {k.estimator}。"
+                       f"x̂_run は推定量ごとに別の量なので、同じ母集団として平均できない")
+        if k.pcd_digest != base_key.pcd_digest:
+            out.append(f"{label}: **車両が使った PCD 点群地図の内容が違う**: "
+                       f"{short(base_key.pcd_digest, 8)} -> {short(k.pcd_digest, 8)}。"
+                       f"ε_map が変わるので x̂ の系統差が摩耗と区別できない "
+                       f"(未登録の版は 'unknown'。sf_map_digest.py で登録する)")
+        if k.epoch_id != base_key.epoch_id:
+            out.append(f"{label}: 測定エポックが違う: "
+                       f"{base_key.epoch_id} -> {k.epoch_id} (policy.yaml の epochs: の宣言)")
+        if same_fp:
+            continue
         fp = by_key.get(k)
         if base is None or fp is None:
             out.append(f"{label}: 材料が無いので差分を説明できない")

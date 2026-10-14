@@ -207,6 +207,9 @@ class Lanelet:
 @dataclass
 class MapData:
     nodes: Dict[str, Tuple[float, float, float]]
+    # node の緯度経度 (WGS84)。osm に **属性として入っている** ものをそのまま持つ。
+    # MGRS の変換ライブラリは要らない (lanelet2 の MGRSProjector は python に無い)。
+    nodes_ll: Dict[str, Tuple[float, float]]
     ways: Dict[str, List[str]]
     way_tags: Dict[str, Dict[str, str]]
     lanelets: Dict[str, Lanelet]
@@ -218,15 +221,19 @@ def parse_osm(path: Path) -> MapData:
     root = ET.parse(str(path)).getroot()
 
     nodes: Dict[str, Tuple[float, float, float]] = {}
+    nodes_ll: Dict[str, Tuple[float, float]] = {}
     for n in root.findall("node"):
         t = {x.get("k"): x.get("v") for x in n.findall("tag")}
         if "local_x" not in t or "local_y" not in t:
             continue
-        nodes[n.get("id")] = (
+        nid = n.get("id")
+        nodes[nid] = (
             float(t["local_x"]),
             float(t["local_y"]),
             float(t.get("ele", 0.0)),
         )
+        if n.get("lat") is not None and n.get("lon") is not None:
+            nodes_ll[nid] = (float(n.get("lat")), float(n.get("lon")))
 
     ways: Dict[str, List[str]] = {}
     way_tags: Dict[str, Dict[str, str]] = {}
@@ -255,7 +262,63 @@ def parse_osm(path: Path) -> MapData:
 
     meta = root.find("MetaInfo")
     ver = meta.get("map_version") if meta is not None else "unknown"
-    return MapData(nodes, ways, way_tags, lanelets, ver or "unknown", n_rel)
+    return MapData(nodes, nodes_ll, ways, way_tags, lanelets, ver or "unknown", n_rel)
+
+
+# ---------------------------------------------------------------------------
+# local (MGRS 平面) -> WGS84
+# ---------------------------------------------------------------------------
+def local_to_wgs84(md: MapData):
+    """`(x, y) -> (lat, lon)` の写像と、その当てはめ残差 [m] を返す。
+
+    **投影の定義を一切使わない。** osm の node は `local_x` / `local_y` タグと
+    `lat` / `lon` 属性を**両方**持っているので、その対応に 1 次式を当てるだけで
+    済む。MGRS のグリッド (`54SUE`) やゾーンのオフセットを手で導く必要がなく、
+    投影定義を取り違える経路が原理的に無い。
+
+    1 次で足りるのは、用途が**ダウンロードの絞り込み用 bbox** だから。
+    実測 (odaiba_shinagawa、5.3 x 4.6 km、node 198,688 点) で全域 1 次の残差は
+    最大 0.39 m / rms 0.14 m で、`sections_bbox()` の余白 0.0005 度 (約 55 m) に
+    対して 2 桁小さい。残差は meta に書き出して、地図が変わったときに気づけるようにする。
+
+    node に lat/lon が無い古い osm では `(None, nan)` を返す (bbox を出さない)。
+    """
+    import numpy as np  # noqa: PLC0415
+
+    ids = [i for i in md.nodes if i in md.nodes_ll]
+    if len(ids) < 3:
+        return None, float("nan")
+    X = np.array([md.nodes[i][0] for i in ids])
+    Y = np.array([md.nodes[i][1] for i in ids])
+    A = np.column_stack([X, Y, np.ones_like(X)])
+    lat = np.array([md.nodes_ll[i][0] for i in ids])
+    lon = np.array([md.nodes_ll[i][1] for i in ids])
+    c_lat, *_ = np.linalg.lstsq(A, lat, rcond=None)
+    c_lon, *_ = np.linalg.lstsq(A, lon, rcond=None)
+    m_lat = 111320.0
+    m_lon = 111320.0 * math.cos(math.radians(float(lat.mean())))
+    resid = max(float(np.abs(lat - A @ c_lat).max() * m_lat),
+                float(np.abs(lon - A @ c_lon).max() * m_lon))
+
+    def to_ll(x, y):
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=float)
+        return (c_lat[0] * x + c_lat[1] * y + c_lat[2],
+                c_lon[0] * x + c_lon[1] * y + c_lon[2])
+
+    return to_ll, resid
+
+
+def geo_bbox_of(polyline, to_ll) -> Optional[Tuple[float, float, float, float]]:
+    """区間の polyline -> `[left, bottom, right, top]` (GeoJSON bbox の順)。
+
+    順序と単位は `webauto data log-file search --geo-bbox` に合わせてある
+    (`<left>,<bottom>,<right>,<top>` = lon_min, lat_min, lon_max, lat_max [度])。
+    """
+    if to_ll is None or len(polyline) == 0:
+        return None
+    lat, lon = to_ll(polyline[:, 0], polyline[:, 1])
+    return (float(lon.min()), float(lat.min()), float(lon.max()), float(lat.max()))
 
 
 # ---------------------------------------------------------------------------
@@ -835,8 +898,18 @@ def write_yaml(path: Path, md: MapData, cfg: dict, sections: List[Section],
         f"  map_sha256: {sha}",
         "  frame: local  # node の local_x/local_y/ele。PCD・sf_map.csv と同一座標系",
         "  stage: A",
-        "  criteria:",
     ]
+    # 区間ごとの緯度経度 bbox。`pull-filtered-rosbag` の絞り込み (--geo-bbox) 用で、
+    # **観測量には一切使わない**。`Section.geometry_key()` の材料は
+    # section_id / length_m / heading_rad / polyline だけなので、ここを足しても
+    # `sections_geometry_sha256` (fatal) は動かない。
+    to_ll, resid = local_to_wgs84(md)
+    if to_ll is not None:
+        L += [
+            "  geo_frame: WGS84  # 区間ごとの geo_bbox の座標系 (ダウンロードの絞り込み用)",
+            f"  geo_fit_residual_m: {resid:.3f}  # local -> WGS84 の 1 次当てはめ残差",
+        ]
+    L += ["  criteria:"]
     for k, v in sorted(cfg.items()):
         if isinstance(v, bool):
             v = str(v).lower()
@@ -866,8 +939,13 @@ def write_yaml(path: Path, md: MapData, cfg: dict, sections: List[Section],
             f"    paired_with: {s.paired_with or 'null'}",
             f"    parallel_group: {s.parallel_group or 'null'}",
             "    parallel_members: [" + ", ".join(s.parallel_members) + "]",
-            "    polyline:",
         ]
+        bbox = geo_bbox_of(s.polyline, to_ll)
+        if bbox is not None:
+            L.append("    geo_bbox: ["
+                     + ", ".join(f"{v:.7f}" for v in bbox)
+                     + "]  # left, bottom, right, top (lon/lat)")
+        L += ["    polyline:"]
         L += [f"      - [{p[0]:.3f}, {p[1]:.3f}, {p[2]:.3f}]" for p in s.polyline]
     path.write_text("\n".join(L) + "\n", encoding="utf-8")
 

@@ -22,6 +22,10 @@
         区別されること。`escalated`（|Δ| > max_step）と `proposed` の境目
     R7  `merge_groups` — 計画 §2.6: 門番（差の検定）・逆分散加重・blocked の伝播・符号違い
     R8  `bias_note` — Δ に残る x̂_base 由来の偏りの注記（計画 §2.5、申し送り 2）
+    R9  **気温補正**（2026-10-13）— `normalize_temp_spec` の検証、`apply_temp_correction` が
+        主列を動かさないこと、**区間ごとに当てても走行代表値に当てても等価**であること、
+        基準温度 `t_ref_c` を動かしても Δ と σ̂ が変わらないこと、気温欠損は列ごと None、
+        `population_issues` が係数の食い違いと「補正なしで凍結したベースライン」を弾くこと
 
 ROS 不要。R0 以外は合成データだけで閉じる。
 """
@@ -336,6 +340,153 @@ def test_r8_bias_note() -> None:
     check("R8 偏りが未設定なら何も出さない", sfd.bias_note(-4.59e-4, None) == [])
 
 
+def test_r9_temp_correction() -> None:
+    # --- 設定の検証 ---
+    check("R9 None は補正なし", sfd.normalize_temp_spec(None) is None)
+    ok = sfd.normalize_temp_spec({"beta_t_per_k": 9.0e-5, "t_ref_c": 20.8, "source": "s"})
+    check("R9 正常な spec", ok == {"beta_t_per_k": 9.0e-5, "t_ref_c": 20.8, "source": "s"}, str(ok))
+    check("R9 t_ref_c の既定は 0",
+          sfd.normalize_temp_spec({"beta_t_per_k": 1e-4})["t_ref_c"] == 0.0)
+    for bad, why in (({"t_ref_c": 1.0}, "beta_t_per_k 無し"), (9e-5, "辞書でない"),
+                     ({"beta_t_per_k": "abc"}, "数値でない"),
+                     ({"beta_t_per_k": float("nan")}, "非有限")):
+        try:
+            sfd.normalize_temp_spec(bad)
+            check(f"R9 不正な spec は SystemExit（{why}）", False, "通ってしまった")
+        except SystemExit:
+            check(f"R9 不正な spec は SystemExit（{why}）", True)
+
+    spec = {"beta_t_per_k": 9.0e-5, "t_ref_c": 20.8}
+    road = {"runs": {"a": {"temp_c": 30.8}, "b": {"temp_c": 20.8}, "c": {"temp_c": None}}}
+
+    # --- 主列を動かさない / 値が式どおり ---
+    runs = [mkrun("a", 0.998), mkrun("b", 0.997)]
+    out, miss = sfd.apply_temp_correction(runs, road, spec)
+    check("R9 x_hat_run は 1 ビットも動かない",
+          out[0]["x_hat_run"] == 0.998 and out[1]["x_hat_run"] == 0.997)
+    check("R9 x̂_tcorr = x̂ − βT·(T − T_ref)（加算）",
+          abs(out[0]["x_hat_run_tcorr"] - (0.998 - 9.0e-5 * 10.0)) < 1e-15,
+          str(out[0]["x_hat_run_tcorr"]))
+    check("R9 基準温度ちょうどなら恒等", out[1]["x_hat_run_tcorr"] == 0.997)
+    check("R9 気温が無ければ列ごと None（部分集合を作らない）",
+          sfd.apply_temp_correction([mkrun("c", 0.996)], road, spec)[0][0]["x_hat_run_tcorr"] is None)
+    check("R9 気温が無い走行は missing で返る",
+          sfd.apply_temp_correction([mkrun("c", 0.996)], road, spec)[1] == ["c"])
+    check("R9 spec=None なら主列と同値・定義は空に縮退",
+          sfd.apply_temp_correction([mkrun("a", 0.998)], road, None)[0][0] == dict(
+              sfd.apply_temp_correction([mkrun("a", 0.998)], road, None)[0][0],
+              x_hat_run_tcorr=0.998, temperature_correction={}))
+
+    # --- **区間ごとに当てても走行代表値に当てても等価**（Stage 3 で当ててよい根拠）---
+    w, xs, T = [0.6153846153846154, 0.38461538461538464], [0.9981, 0.9975], 30.8
+    c = 9.0e-5 * (T - 20.8)
+    per_section = sum(wi * (xi - c) for wi, xi in zip(w, xs))
+    per_run = sum(wi * xi for wi, xi in zip(w, xs)) - c
+    check("R9 区間ごとの補正と走行代表値への補正が等価", abs(per_section - per_run) < 1e-15,
+          f"{per_section!r} vs {per_run!r}")
+
+    # --- 基準温度の取り方に Δ と σ̂ が依らない ---
+    base = [mkrun("b1", 0.9980), mkrun("b2", 0.9982)]
+    cur = [mkrun("c1", 0.9970), mkrun("c2", 0.9974)]
+    rd = {"runs": {"b1": {"temp_c": 21.0}, "b2": {"temp_c": 22.0},
+                   "c1": {"temp_c": 30.0}, "c2": {"temp_c": 33.0}}}
+    got = []
+    for tref in (0.0, 20.8, 30.0):
+        sp = {"beta_t_per_k": 9.0e-5, "t_ref_c": tref}
+        b2, _ = sfd.apply_temp_correction([dict(r) for r in base], rd, sp)
+        c2, _ = sfd.apply_temp_correction([dict(r) for r in cur], rd, sp)
+        xb = [sfd.x_of(r, "x_hat_run_tcorr") for r in b2]
+        xc = [sfd.x_of(r, "x_hat_run_tcorr") for r in c2]
+        ev = sfd.evaluate(xb, xc, target=2e-4, ci_level=0.90, min_runs=1,
+                          f_level=0.95, k=2.5, n_days=2)
+        got.append((round(ev["delta"], 12), round(ev["sigma_used"], 12)))
+    check("R9 t_ref_c を動かしても Δ と σ̂ が変わらない", len(set(got)) == 1, str(got))
+
+    # --- 母集団検査 ---
+    a = mkrun("a", 0.998); a["temperature_correction"] = dict(spec)
+    b = mkrun("b", 0.998); b["temperature_correction"] = {"beta_t_per_k": 8.0e-5, "t_ref_c": 20.8}
+    bad = [i for i in sfd.population_issues([a], [b], None, "x_hat_run_tcorr") if "気温補正" in i]
+    check("R9 係数が違う走行は母集団検査で落ちる", len(bad) == 1, str(bad))
+    check("R9 同じ係数なら通る",
+          not [i for i in sfd.population_issues([a], [a], None, "x_hat_run_tcorr") if "気温補正" in i])
+    nospec = [i for i in sfd.population_issues([a], [a], {"kind": "sf_baseline"}, "x_hat_run_tcorr")
+              if "temperature_correction" in i]
+    check("R9 補正なしで凍結したベースラインは弾く", len(nospec) == 1, str(nospec))
+    bd = {"kind": "sf_baseline", "temperature_correction": dict(spec)}
+    check("R9 定義が一致するベースラインは通る",
+          not [i for i in sfd.population_issues([a], [a], bd, "x_hat_run_tcorr")
+               if "temperature_correction" in i])
+
+    # --- split_accept に注入列を渡したら実装の誤用として落ちる ---
+    try:
+        sfd.split_accept([mkrun("a", 0.998)], "x_hat_run_tcorr")
+        check("R9 split_accept に注入列を渡すと ValueError", False, "通ってしまった")
+    except ValueError:
+        check("R9 split_accept に注入列を渡すと ValueError", True)
+
+    # --- build_baseline が 3 キーを書く ---
+    frozen = sfd.build_baseline(out, "t")
+    check("R9 baseline に x_hat_runs_tcorr / x_hat_base_tcorr / temperature_correction",
+          all(k in frozen for k in ("x_hat_runs_tcorr", "x_hat_base_tcorr", "temperature_correction")))
+    check("R9 baseline の x_hat_base は主列のまま",
+          abs(frozen["x_hat_base"] - (0.998 + 0.997) / 2) < 1e-15)
+
+
+def test_r10_exit_codes() -> None:
+    """`sf_decide.py` の終了コードが docstring の規約どおりであること（2026-10-14）。
+
+    **`raise SystemExit("エラー: …")` は Python では exit 1。**
+    だがこのスクリプトの 1 は `proposed`（提案あり）なので、母集団が割れて止まったのに
+    「書き換えを提案した」と読まれる。意味が正反対になるので `_main()` が 2 に直す。
+    """
+    print("\n[R10] 終了コードの規約")
+    import subprocess  # noqa: PLC0415
+
+    here = Path(__file__).resolve().parent
+    bad = here / "_r10_bad_policy.yaml"
+    bad.write_text("schema_version: 1\n", encoding="utf-8")          # groups: が無い
+    try:
+        r = subprocess.run([sys.executable, str(here / "sf_decide.py"),
+                            "--policy", str(bad), "--no-ledger"],
+                           capture_output=True, text=True, check=False)
+        check("設定が不正なら exit 2（1 = proposed と取り違えない）", r.returncode == 2,
+              f"rc={r.returncode}")
+        check("理由が stderr に出る", "groups" in r.stderr, r.stderr.strip()[:80])
+        r2 = subprocess.run([sys.executable, str(here / "sf_decide.py"), "--help"],
+                            capture_output=True, text=True, check=False)
+        check("--help は 0 のまま（argparse の SystemExit は通す）", r2.returncode == 0)
+    finally:
+        bad.unlink(missing_ok=True)
+
+
+def test_r11_policy_template() -> None:
+    """テンプレート `policy_odaiba_shinagawa.yaml` の既定（2026-10-14）。
+
+    **気温補正は既定で有効。** 新しいキャンペーンはこのテンプレートから
+    `policy.yaml` を作るので、ここが無効だと補正なしで回り始める。
+    補正しないと σ̂ に季節昇温が乗り、実測では完了条件が通らなくなる
+    （整備イベントで切った判定群で 0.055% → 0.069%）。
+    """
+    print("\n[R11] policy テンプレートの既定")
+    import yaml  # noqa: PLC0415
+
+    p = Path(__file__).resolve().parent / "policy_odaiba_shinagawa.yaml"
+    doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    pop = doc.get("population") or {}
+    tc = pop.get("temperature_correction")
+    check("気温補正が既定で有効", isinstance(tc, dict) and tc.get("beta_t_per_k") is not None,
+          str(tc))
+    check("係数は +0.090 %/10K", tc and abs(float(tc["beta_t_per_k"]) - 9.0e-5) < 1e-12,
+          str(tc and tc.get("beta_t_per_k")))
+    check("T_ref はベースラインの走行時気温",
+          tc and abs(float(tc["t_ref_c"]) - 20.8) < 1e-9)
+    check("**road_state が併記されている**（気温の出どころが無いと判定群が空になる）",
+          bool(pop.get("road_state")), str(pop.get("road_state")))
+    check("normalize_temp_spec を通る", sfd.normalize_temp_spec(tc) is not None)
+    check("pcd_digest の既定は require", pop.get("pcd_digest") == "require",
+          str(pop.get("pcd_digest")))
+
+
 def main() -> int:
     test_r1_road_state()
     test_r2_split_accept()
@@ -345,7 +496,10 @@ def main() -> int:
     test_r6_group_action()
     test_r7_merge_groups()
     test_r8_bias_note()
+    test_r9_temp_correction()
     test_r0_frozen_outputs()
+    test_r10_exit_codes()
+    test_r11_policy_template()
     print()
     if _SKIPPED:
         print(f"skip {len(_SKIPPED)} 件: " + ", ".join(_SKIPPED))

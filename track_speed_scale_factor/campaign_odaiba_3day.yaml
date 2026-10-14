@@ -1,0 +1,73 @@
+# 3 日間の実走検証（計画書 §検証 3-4）。2026-10-08 作成。
+#
+#   python3 sf_campaign.py --config campaign_odaiba_3day.yaml --dry-run
+#   python3 sf_campaign.py --config campaign_odaiba_3day.yaml
+#
+# 日の選び方: 手元の LL2 は 2231-20260708102310245150 なので、**同じ
+# area_map_version_id の期間（2026-07-14〜08-04）の中から**選ぶ。
+# Phase B-D で使った 07-21/23/27/28/30 は避け、未使用の 3 日にした。
+schema_version: 1
+name: odaiba_3day
+project_id: x2_dev
+vehicle_ids:
+  - e14508f0-5cc8-410c-886b-23aea4a8d5d8
+  - 383ab402-f954-453c-bab7-3879184d1c0d
+webauto_environment_ids:
+  - ce963c1f-1ee9-4357-b0b6-00b6b6ae5984
+
+days: [2026-07-14, 2026-07-16, 2026-07-22]
+
+map_file: ~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
+
+bootstrap:
+  # 先頭 1 日で区間を決め、その日はベースラインから外す。
+  # 1 で足りる根拠は sfagg/campaign.py の Bootstrap.section_days を見ること
+  # (rollup が and なので走行を足しても区間は増えない)。既定も 1。
+  section_days: 1
+  # 採用率 QC: 初日比 20 pt 落ちるか、50% 未満が 2 日続いたら section_yield_drop
+  section_yield_min: 0.5
+  section_yield_drop_pt: 0.2
+  n_base: 7
+  baseline_min_days: 2
+  # 確定区間 (sf_measurement_sections_{ne,sw}_a4_53_a9_53.yaml) の meta.criteria をそのまま写した
+  criteria:
+    min_clearance: 53.0
+    min_length: 53.0
+    min_deg_clearance: 50.0
+    min_radius: 500.0
+    max_grade: 0.005
+    min_speed_limit: 40.0
+    sample_step: 5.0
+    grade_window: 20.0
+    curv_span: 10.0
+  # 群は書かない -> 通過表 (走行 x 候補区間) から自動で決める。名前は g1 / g2 …
+  # (走行数の多い順)。ne / sw のような意味のある名前が要るときだけ手で書く:
+  #   groups:
+  #     ne: [sf_101]
+  #     sw: [sf_044, sf_102]
+  min_group_runs: 2        # これ未満の走行しか無いクラスタは群にしない (周回外)
+
+watch:
+  on_change: record
+
+# pull-filtered-rosbag の同時実行数。実測 (2026-10-08、07-16/07-22 の実データ):
+#   直列 0.19 / 2 並列 0.33 / 4 並列 0.48 / 8 並列 0.99 / 16 並列 1.65 /
+#   21 並列 2.30 GiB/s —— いずれも全要求成功。1 ストリームあたりは N>=8 で
+#   約 0.16 GiB/s に張り付き、合計はほぼ並列数に比例する (上限は 21 まで見えず)。
+download_parallel: 16
+
+min_free_gb: 30
+keep_bags: true            # 検証中は残す（再現のため）
+weather_station: a0371
+estimator: regress_arc
+# δ は **区間決定の前に、その日 (= section_days の K 日) のデータで実測**する。
+# 2 日目以降は測らない (sections/delta.json があれば skip)。測り直しは
+# `--redo delta` の手動トリガだけ —— δ は fatal なので、測り直せば必ず
+# fingerprint が割れて母集団が切れる。どこで切るかは人が決めること。
+# 車両が変わったら `delta_stale` を出すが、自動では測り直さない。
+# 数値を書けば従来どおり凍結する (例: delta_ms: 45.9)。
+delta_ms: measure
+
+# 判定方針の雛形。作業ディレクトリの policy.yaml はここから作られる
+# (群とパスだけ差し替え、k やデッドバンドは雛形のまま)。
+policy_template: policy_odaiba_shinagawa.yaml

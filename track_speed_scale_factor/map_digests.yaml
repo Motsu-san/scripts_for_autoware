@@ -1,0 +1,52 @@
+# 車両が使った PCD 点群地図の内容ダイジェスト。**手で編集しない**
+# （`sf_map_digest.py` が追記する）。定義は sfagg/mapdigest.py の docstring。
+schema_version: 1
+versions:
+  2231-20260331083910239532:
+    pcd_all_sha256: 3deda972f8fe61bfe5b036d14483de9bbb717c986b36ceec3ed72a7d3ed6481b
+    metadata_sha256: 447532c59b9c5f694bd97b731e0d9319342989724094998ea4000464c0dbf0a6
+    n_tiles_all: 12193
+    source: local-zip
+    computed_at: '2026-10-14T09:32:18+09:00'
+    note: 結果評価 §B で実査した 3 版のひとつ（手元の zip から算出。pull していない）
+    local:
+      99df1c89ffca4aa858c10d577e6449a45e4f31b4f620edb31bbac0c6c1e29c33:
+        pcd_local_sha256: 086b0d61b5ca03dae01d0b4c0a83720c8f60190ac7f19beb4eceff08d1a60b03
+        n_tiles: 404
+        margin_m: 150.0
+      1abb301f8b4879c9b6cb426851fae121ac8f19dbbcfef1bdcd88b5fd84db409c:
+        pcd_local_sha256: 76cf423bef30c6084e4baf9d697e37e07e7bb04c67842fa77480d25f1628d9a4
+        n_tiles: 223
+        margin_m: 150.0
+  2231-20260803022842257400:
+    pcd_all_sha256: 3deda972f8fe61bfe5b036d14483de9bbb717c986b36ceec3ed72a7d3ed6481b
+    metadata_sha256: 447532c59b9c5f694bd97b731e0d9319342989724094998ea4000464c0dbf0a6
+    n_tiles_all: 12193
+    source: local-zip
+    computed_at: '2026-10-14T09:32:20+09:00'
+    note: 結果評価 §B で実査した 3 版のひとつ（手元の zip から算出。pull していない）
+    local:
+      99df1c89ffca4aa858c10d577e6449a45e4f31b4f620edb31bbac0c6c1e29c33:
+        pcd_local_sha256: 086b0d61b5ca03dae01d0b4c0a83720c8f60190ac7f19beb4eceff08d1a60b03
+        n_tiles: 404
+        margin_m: 150.0
+      1abb301f8b4879c9b6cb426851fae121ac8f19dbbcfef1bdcd88b5fd84db409c:
+        pcd_local_sha256: 76cf423bef30c6084e4baf9d697e37e07e7bb04c67842fa77480d25f1628d9a4
+        n_tiles: 223
+        margin_m: 150.0
+  2231-20260915080349969217:
+    pcd_all_sha256: 3deda972f8fe61bfe5b036d14483de9bbb717c986b36ceec3ed72a7d3ed6481b
+    metadata_sha256: 447532c59b9c5f694bd97b731e0d9319342989724094998ea4000464c0dbf0a6
+    n_tiles_all: 12193
+    source: local-zip
+    computed_at: '2026-10-14T09:32:23+09:00'
+    note: 結果評価 §B で実査した 3 版のひとつ（手元の zip から算出。pull していない）
+    local:
+      99df1c89ffca4aa858c10d577e6449a45e4f31b4f620edb31bbac0c6c1e29c33:
+        pcd_local_sha256: 086b0d61b5ca03dae01d0b4c0a83720c8f60190ac7f19beb4eceff08d1a60b03
+        n_tiles: 404
+        margin_m: 150.0
+      1abb301f8b4879c9b6cb426851fae121ac8f19dbbcfef1bdcd88b5fd84db409c:
+        pcd_local_sha256: 76cf423bef30c6084e4baf9d697e37e07e7bb04c67842fa77480d25f1628d9a4
+        n_tiles: 223
+        margin_m: 150.0

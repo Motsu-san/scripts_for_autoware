@@ -1,0 +1,135 @@
+# 3 ヶ月点検後のエポック（2026-08-17〜）。2026-10-09 作成。
+#
+#   python3 sf_campaign.py --config campaign_odaiba_post0817_j6_15.yaml --dry-run
+#   python3 sf_campaign.py --config campaign_odaiba_post0817_j6_15.yaml
+#   python3 sf_campaign.py --config campaign_odaiba_post0817_j6_15.yaml --status
+#
+# ■ なぜ別のキャンペーンに分けるのか
+#
+# 2026-07-30 の後に車両が **3 ヶ月点検**に入り、2026-08-04 の走行から x̂ が 3 区間
+# そろって **-0.24%** 下がった（t ≈ -20、`sfagg.wear.step_identity` の判定は
+# 「車輪側（タイヤ実効半径・適用 SF）」）。タイヤローテーションの可能性がある。
+# 詳細は docs/localization/report/investigations/step_20260804_investigation.md。
+#
+# このキャンペーンが測るのは**ベースラインに対するドリフト**
+# （`sfagg/proposal.py`: G_new = G_old x (x̄_cur / x̂_base)）なので、構成が変わった
+# 以上は基準を取り直すのが正しい。半年キャンペーン odaiba_halfyear_j6_15 は
+# **履歴記録としてそのまま残す**（こちらを書き換えない）。
+#
+# **`--redo baseline` では代用できない。** `sfagg.campaign.baseline_select()` は
+# 時系列で先頭から採るので、何度やり直しても 4 月の走行を選ぶ。下限を指定する手段が
+# 無い。対象日を 08-17 以降に限った別 workspace なら、先頭から採る挙動がそのまま正解。
+#
+# ■ なぜ 08-17 からか（08-04 ではなく）
+#
+#   - 08-04 は area_map_version_id が日内で割れた唯一の日（fingerprint_split）
+#   - 08-04 の朝イチ 0804_100414 だけ日内ドリフトの 3 倍低い（sf_044 で 10:04 の
+#     0.995431 -> 16:15 の 0.996956 = +0.153%。既知の日内ドリフト +0.0084 %/h x 6.2 h
+#     = +0.052% の約 3 倍）。点検直後の慣らし・冷間タイヤの可能性があり、基準に
+#     入れたくない
+#   - 08-06 は全走行が路面「ウェット」で主集計に入らない
+#
+# 実データの実測（2026-10-09、半年キャンペーンの出力から集計）:
+#   測定日 21（08-17〜10-08）/ P2 合格かつ乾・要注意の走行 g1 82 本 / g2 113 本
+#   期待される N_base は半年ぶんの σ̂ から g1 9 / g2 11 なので、母集団は十分
+schema_version: 1
+name: odaiba_post0817_j6_15
+
+# 半年キャンペーンと同じ project / 車両 2 台 / environment。from_ts だけ
+# 2026-08-17 00:00 JST に寄せてある（to_ts は据え置き。以後は延ばしていく）。
+url: https://console.mob.tier4.jp/projects/x2_dev/rosbag?from_ts=1786892400&to_ts=1791414451&query=project_id%3A%28x2_dev%29+vehicle_id%3A%28e14508f0-5cc8-410c-886b-23aea4a8d5d8%2C383ab402-f954-453c-bab7-3879184d1c0d%29+environment_id%3A%28ce963c1f-1ee9-4357-b0b6-00b6b6ae5984%29
+
+# 半年キャンペーンと**同じ LL2**。区間定義を流用するので Stage A は走らない。
+map_file: ~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
+
+bootstrap:
+  # ★ ここは **δ を測る日**として効く。区間は流用するので Stage A/B は走らない
+  #   （sections/ に sections_g1.yaml / sections_g2.yaml を置いておけば
+  #   phase_sections は `_write_delta_into_sections()` だけを通る）。
+  #
+  # 立ち上げ手順:
+  #   mkdir -p results/campaigns/odaiba_post0817_j6_15/sections
+  #   cp results/campaigns/odaiba_halfyear_j6_15/sections/{candidates,sections_g1,sections_g2}.yaml \
+  #      results/campaigns/odaiba_post0817_j6_15/sections/
+  #
+  # 2 日にまたがせる理由: 08-17 は旧 vehicle_id（e14508f0）、09-01 は新 vehicle_id
+  # （383ab402）。両方を delta.json の vehicle_ids に載せておかないと
+  # `_check_delta_stale()` が毎日 delta_stale を出し続ける。
+  # 走行数は 08-17 が 12（乾・要注意 11）、09-01 が 22（同 19）で、
+  # 半年キャンペーンの 04-28（14 走行）と同等以上。
+  #
+  # **診断**: 立ち上げ前に 08-17 単独 / 09-01 単独でも δ を測って比べること。
+  # 一致すれば 08-25 の vehicle_id 変更が台帳上の再登録であることの傍証になる
+  # （OPERATIONS.md §3「車両交代と δ」が切り分け不能としている点）。
+  # ずれるなら 2 日を 1 つの δ にプールしてはいけない。
+  #
+  # ★ **ここに挙げた日はベースラインからも外れる。** `_runs_for_baseline()` が
+  #   section_days を必ず落とす（区間選択の偏りを避ける規約）。実データで確認した
+  #   結果（2026-10-09）、この指定でのベースラインは:
+  #
+  #       g1  N_base 9  / 2026-08-19〜08-21（3 日）/ 全部 乾 / 車両 e14508f0
+  #       g2  N_base 11 / 2026-08-19〜08-24（4 日）/ 全部 乾 / 車両 e14508f0
+  #
+  #   路面は問題ない（08-17 も 09-01 も全走行「乾」）。09-01 を外した損失も無い
+  #   —— ベースラインは時系列で先頭から採るのでどのみち 09-01 には到達しない。
+  #
+  #   ただし **ベースラインが全部 旧 vehicle_id (e14508f0) 側に乗る**。08-25 以降の
+  #   判定群は 383ab402 なので、基準と判定群で車両 ID が食い違う。08-25 が台帳上の
+  #   再登録なら無害だが、それは未確定（結果評価 §1b 照会 2）。
+  #
+  #   **判断は δ の比較で行う**（下の「診断」）。08-17（旧 ID）と 09-01（新 ID）で
+  #   測った δ が一致すれば再登録の傍証になり、このまま進めてよい。**ずれたら
+  #   エポックを 08-25 に切り直すこと**（section_days も新 ID 側の 2 日に寄せる）。
+  section_days: [2026-08-17, 2026-09-01]
+
+  # 半年キャンペーンと同じ。σ̂ の実測から N_base = ⌈2 (σ̂_run / target)²⌉。
+  # 点検後の母集団で σ̂ が下がれば N_base も下がる（それが狙い）。
+  n_base: auto
+  n_base_max: 30
+  baseline_min_days: 2
+  criteria:
+    min_clearance: 53.0
+    min_length: 53.0
+    min_deg_clearance: 50.0
+    min_radius: 500.0
+    max_grade: 0.005
+    min_speed_limit: 40.0
+    sample_step: 5.0
+    grade_window: 20.0
+    curv_span: 10.0
+  min_group_runs: 2
+
+  # ★ 群は**手で固定する**。`_decide_groups()` は bootstrap.groups が無いと
+  #   probe の通過表から `auto_groups()` で決め直すので、流用した
+  #   sections_g1.yaml / sections_g2.yaml と群名の対応が食い違いうる。
+  #   半年キャンペーンと同じ構成（結果評価 §A）に釘を打っておく。
+  groups:
+    g1: [sf_044, sf_102]
+    g2: [sf_101]
+  rollup: rate
+  section_yield_min: 0.3
+  section_yield_drop_pt: 0.3
+
+watch:
+  on_change: record
+  # 08-17〜10-08 だけでも地図版は 4 種ある（…20260803 / …20260818 / …20260915 /
+  # …20260928 相当）。半年キャンペーンと同じ理由で落とさない。
+  map_version: ignore
+
+download_parallel: 16
+min_free_gb: 60
+keep_bags: false
+
+weather_station: a0371
+estimator: regress_arc
+
+# ★ δ は**測り直す**。点検で CAN 系に手が入っていれば δ も動く。
+#   δ は AggregationParams = FATAL_KEYS なので、値が変われば config_fingerprint が
+#   割れて半年キャンペーンとは別母集団になる —— **それが意図したエポック境界**。
+#   区間幾何・map_sha256・sections_geometry_sha256 は流用で同一のままなので、
+#   旧エポックとの差は aggregation（δ）だけになる。
+#   なお `sfagg/wear.py` は fingerprint を見ずに passes.csv を直接読むので、
+#   半年通しの経時トレンド図は引き続き作れる。
+delta_ms: measure
+
+policy_template: policy_odaiba_shinagawa.yaml

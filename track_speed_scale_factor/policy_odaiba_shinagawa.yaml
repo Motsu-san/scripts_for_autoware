@@ -19,8 +19,34 @@ population:
   road_state: results/analysis/phase_c/phase_c_road_state_20260917.json   # phase_c_weather_join.py --write-road-state
   wet_policy: default          # 雨中・ウェットを外す。strict なら「要注意」も外す
   min_days: 2                  # 完了条件「N に別日を含む」（実施記録 §14）
+  # 車両が使った PCD 点群地図を母集団の鍵に入れるか (2026-10-14、実装計画 §S5)。
+  #   require  判定群とベースラインの全走行が map_digests.yaml に登録済みであることを要求
+  #   ignore   地図の軸を鍵から外す。**過去の未確認分を 1 群に残したまま回すとき**に使う
+  # 登録状況は `python3 sf_map_digest.py --check <campaign>` で見る。
+  pcd_digest: require
   require_same_config: true    # group_key = (config_fingerprint, estimator)
   require_same_map: true
+  # 気温補正（2026-10-13 実装、**2026-10-14 に既定で有効化**）。判定列が併記列
+  # x_hat_run_tcorr になる:
+  #     x̂_tcorr = x̂_run − beta_t_per_k·(temp_c − t_ref_c)        ← 加算（定数シフト）
+  #
+  # **既定で入れる理由**: βT ≈ +0.09 %/10K は実在し車輪側と確定している（窓長掃引・
+  # 窓位置掃引）。補正しないと季節昇温が σ̂ と Δ にそのまま乗る —— 実測で、整備イベントで
+  # 母集団を切った判定群（N=67/93）の σ̂ が 0.069/0.074% → **0.055/0.060%** に下がり、
+  # 完了条件が ❌ → ✅ に変わった（判定が blocked → none）。摩耗の傾きも、補正しないと
+  # 前半が公称 −0.05 %/1,000 km と**逆向き**に出る。
+  #
+  # **road_state が要る**（気温の出どころ）。気温が引けない走行は判定群から外れる。
+  # **ベースラインは同じ係数で凍結すること**（sf_campaign.py --redo baseline）。
+  # 係数が食い違えば population_issues が exit 2 で止める。
+  # 無効にするならこのブロックごとコメントアウトする（主列 x_hat_run で判定する）。
+  #
+  # 根拠・効果: docs/localization/report/investigations/wear_slope_temperature_confound.md §7.4
+  # 手順: OPERATIONS.md §2「気温補正」
+  temperature_correction:
+    beta_t_per_k: 9.0e-5       # +0.090 %/10K（お台場・j6_gen2_15 の実測、3 経路の合成）
+    t_ref_c: 20.8              # ベースラインの走行時気温。Δ も σ̂ もこの値には依らない
+    source: "wear_slope_temperature_confound.md §6.1 (2026-10-13)"
 
 # 群をまたいだ合流（計画 §2.6、2026-09-17 決定）
 merge:

@@ -78,6 +78,20 @@ def enc_string(t_ns, text) -> bytes:
             + struct.pack("<I", len(raw)) + raw)
 
 
+def enc_t2status(t_ns, total_distance_km, debug=False) -> bytes:
+    """j6_interface_msgs/msg/T2Status。**std_msgs/Header ではない**（Time だけで
+    frame_id が無い）。本体は boolean + padding(3) + float32 x 3。"""
+    return (_ENC_LE + struct.pack("<iI", t_ns // 10**9, t_ns % 10**9)
+            + struct.pack("<B3x3f", 1 if debug else 0, total_distance_km, -0.6, 0.6))
+
+
+def enc_twist_cov(t_ns, vx, wz=0.0) -> bytes:
+    """TwistWithCovarianceStamped = header + twist(6d) + covariance(36d)。"""
+    return (_hdr(t_ns, "base_link", 8)
+            + struct.pack("<6d", vx, 0.0, 0.0, 0.0, 0.0, wz)
+            + struct.pack("<36d", *([0.0] * 36)))
+
+
 def write_db3(path: Path, topics: dict[str, tuple[str, list[tuple[int, bytes]]]]) -> None:
     con = sqlite3.connect(path)
     con.executescript(_SCHEMA)
@@ -393,6 +407,56 @@ def main() -> int:
         check("3 ファイルに展開", len(multi.paths) == 3, str(len(multi.paths)))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    # ★ 記録用トピック（オドメーターと適用中 SF）。設計書 §3.10 宿題 #1 / #4。
+    #   **観測量ではない。** `DEFAULT_TOPICS` にも `FATAL_KEYS` にも入れないので、
+    #   既存の `config_fingerprint` は 1 つも動かない（実測 1,547 本で確認済み）。
+    print("\n[記録用トピック] オドメーターと適用中 SF")
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        sf = 1.00038
+        # **実機の順序に合わせる。** `velocity_status` は float32 なので、
+        # ノードはまず float32 に丸まった値を受け取り、それを double 倍して
+        # twist に載せる。先に double で掛けてから float32 に丸めると比がばらつき、
+        # 「sd = 0」という実測の性質を再現できない。
+        f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]  # noqa: E731
+        ts = list(range(10**9, 10**9 + 10 * 10**8, 10**8))
+        vel = [(t, enc_velocity(t, 10.0 + 0.1 * i)) for i, t in enumerate(ts)]
+        tw = [(t, enc_twist_cov(t, f32(10.0 + 0.1 * i) * sf))
+              for i, t in enumerate(ts)]
+        odo = [(10**9 + i * 10**9, enc_t2status(10**9 + i * 10**9, 1000.0 + 0.1 * i))
+               for i in range(4)]
+        write_db3(d / "rec.db3", {
+            T["velocity"]: ("autoware_vehicle_msgs/msg/VelocityReport", vel),
+            bagio.RECORD_TOPICS["vehicle_twist"]:
+                ("geometry_msgs/msg/TwistWithCovarianceStamped", tw),
+            bagio.RECORD_TOPICS["odometer"]: ("j6_interface_msgs/msg/T2Status", odo),
+        })
+        rec = bagio.open_run([str(d / "rec.db3")]).read_record()
+        check("オドメーターの始点", abs(rec["odometer_km_start"] - 1000.0) < 1e-4,
+              str(rec.get("odometer_km_start")))
+        check("オドメーターの終点", abs(rec["odometer_km_end"] - 1000.3) < 1e-4,
+              str(rec.get("odometer_km_end")))
+        check("走行距離は単調増で非負", rec["odometer_km_delta"] > 0,
+              str(rec.get("odometer_km_delta")))
+        check("適用中 SF が復元できる", abs(rec["applied_global_sf"] - sf) < 1e-9,
+              str(rec.get("applied_global_sf")))
+        check("定数倍なので sd = 0", rec["applied_global_sf_sd"] < 1e-12,
+              str(rec.get("applied_global_sf_sd")))
+        check("stamp が一致した組だけ使う",
+              rec["applied_global_sf_n"] == len(vel), str(rec.get("applied_global_sf_n")))
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        # 記録用トピックが無くても、必須 4 本の読み出しは壊れない。
+        full_bag(d, n=30)
+        bag = bagio.open_run([str(d)])
+        rec2 = bag.read_record()
+        check("記録用トピックが無ければ空の dict", rec2 == {}, str(rec2))
+        check("必須トピックの読み出しは影響を受けない",
+              len(bag.load().channels["pose"]) == 30)
+        check("DEFAULT_TOPICS に記録用キーが入っていない",
+              "odometer" not in bagio.DEFAULT_TOPICS
+              and "vehicle_twist" not in bagio.DEFAULT_TOPICS)
 
     print()
     if _FAILED:

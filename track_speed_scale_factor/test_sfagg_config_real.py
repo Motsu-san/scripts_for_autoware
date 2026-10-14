@@ -66,8 +66,28 @@ from sfagg import sections as sfsec  # noqa: E402
 #       これも**意図された break**。Phase C-ex §10 は 70 本を再処理して
 #       ベースラインを作り直している (`reprocess_delta_model.sh`)。
 #       記録に残っていなかったのは期待値の更新だけで、実データ側は追従済み。
+#   2026-10-08  aa73de1af49ec541...  **実装 #14。意図的に割った。**
+#       `AggregationParams` に `max_block_gap_s` (塊の中に許す時間の空き [s]) を
+#       足したため。理由の形は 09-11 / 09-16 と同じ —— `fatal_materials()` は
+#       dataclass の全フィールドを材料にするので、既定値のままでもキーが増えれば動く。
+#       差はこの 1 キーだけで、区間の幾何 / 地図 / 重みはどれも動いていない
+#       (`geometry_sha256` / `map_sha256` / `weights_sha256` は 09-08 の値のまま)。
+#
+#       **何を直したか**: `gated_blocks()` は pose 配列の **インデックス差**しか
+#       見ていなかったので、「publish されなかった (= 配列に行が無い)」欠測を
+#       跨いで塊が繋がっていた。飛び飛びに結合した分割 bag では 2 通過が
+#       1 本の塊に化け、入口が 1 回目・出口が 2 回目の **偽窓** ができる
+#       (coverage は 1.0 近くになる)。`max_pose_gap_s` が P2 で弾くので誤った x̂ が
+#       台帳に載ることは無いが、**本物の通過が偽窓に置き換わって消える**。
+#       キャンペーンの bbox 絞り込みでこれが常態化するので、その前に塞いだ。
+#
+#       **既存の走行に対しては無害。** 手元の passes.csv 241 ファイル・
+#       found=True の 568 通過すべてで `pose_gap_max_s <= 0.3 s` (最大 0.3000 s、
+#       `0728_162208` / `ne_l1523_slow`) であり、既定の 0.5 s は 1 つも窓を割らない。
+#       窓が変わらない以上 x̂ も動かないが、**digest は割れる**ので過去の走行と
+#       同じ母集団としては平均されない。これは設計どおりの歯止め。
 EXPECTED_FATAL_DIGEST = \
-    "d9a7c1eb96ae9064c30213c3478b44fa1a0b1d8e05df9c309a77d058829e3c1c"
+    "aa73de1af49ec541ac0479c04d2f367a6c231fed5f5a960ebe0742ba0873a0d5"
 EXPECTED_GEOMETRY_SHA = \
     "e5065566a5773a5468010c1f9230ae0bb48427dcd9f8dd6a59eea9a4f9f5602d"
 EXPECTED_WEIGHTS_SHA = \

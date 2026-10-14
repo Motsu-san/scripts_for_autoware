@@ -85,7 +85,9 @@ docstring にある（`rescore_sf_sections_arc.py` なら 151 行、`extract_sf_
 | [`sf_decide.py`](sf_decide.py) | **Stage 3**。判定・提案 patch・適用・台帳・レポート。終了コードは 0 `none` / 1 `proposed` / 2 入力不正 / 3 `escalated` / 4 `blocked` |
 | [`sf_campaign.py`](sf_campaign.py) | 数カ月分を 1 日ずつ無人で処理する。設定は [`campaign_example.yaml`](campaign_example.yaml)（キーの意味はファイル自身に書いてある） |
 | [`sf_verify_v6_v8.py`](sf_verify_v6_v8.py) | V6（ティック集計とのクロスチェック）と V8（欠損への頑健性） |
-| [`sfagg/`](sfagg/) | 上記が共有する実装。`bagio`（bag 読み出し）/ `observable`（観測量）/ `sections` / `aggregate` / `stats` / `decide` / `ledger` / `proposal` / `report` / `config`（fingerprint）/ `campaign` |
+| [`sf_wear_trend.py`](sf_wear_trend.py) | **済んだキャンペーンの経時トレンド**（段差・摩耗・日内ドリフト）。`sf_decide.py` が 1 回の判定を出すのに対し、こちらは半年の並びを出す。図 8 枚 ＋ 日次 CSV。**bag は要らない** |
+| [`sf_backfill_odometer.py`](sf_backfill_odometer.py) | 済んだキャンペーンに**オドメーターと適用中 SF**を後付けする。`run_meta.json` の log-file ID から記録用 3 トピックだけ再要求する。`run.json` は書き換えない（台帳の `run_json_sha256` が壊れるため）|
+| [`sfagg/`](sfagg/) | 上記が共有する実装。`bagio`（bag 読み出し）/ `observable`（観測量）/ `sections` / `aggregate` / `stats` / `decide` / `ledger` / `proposal` / `report` / `config`（fingerprint）/ `campaign` / `wear`（経時トレンド）|
 
 ### 区間の選定（Stage A / B）
 
@@ -102,7 +104,7 @@ docstring にある（`rescore_sf_sections_arc.py` なら 151 行、`extract_sf_
 | スクリプト | 何をするか |
 |---|---|
 | [`sf_window_sensitivity.py`](sf_window_sensitivity.py) | `trace.csv.gz` から窓を切り直して x̂ / σ_run の窓依存を出す（**bag は要らない**）。9 モード（`selfcheck` / `profile` / `trim` / `slide` / `pair` / `width` / `offset` / `estimator` / `groupest`）。**判定に使う数字が要るときは `groupest`** |
-| [`sf_delta_identity.py`](sf_delta_identity.py) | δ（pose と `velocity_status` の stamp 相対オフセット ≈ 46 ms）がどちら側の量かを切り分ける。4 モード（`stamp` / `lag` / `gnss` / `accuracy`） |
+| [`sf_delta_identity.py`](sf_delta_identity.py) | δ（pose と `velocity_status` の stamp 相対オフセット）を測り、どちら側の量かを切り分ける。4 モード（`stamp` / `lag` / `gnss` / `accuracy`）。**`lag` は生 bag / mcap / 分割も読む**（`--bag rid=a.mcap,b.mcap`）。`--json` で機械可読の結果を出す |
 | [`fetch_jma_weather.py`](fetch_jma_weather.py) | 気象庁から取得日ぶんの毎時データを落とす。路面判定が 48 h 遡るので**2 日前から**取り、当日ぶんはアメダス JSON で埋める |
 | [`phase_c_weather_join.py`](phase_c_weather_join.py) | 気象データを各走行の中央時刻に当て、路面状態（乾 / 要注意 / ウェット / 雨中）を判定する。`--write-road-state` が Stage 3 の入力になる |
 
@@ -132,7 +134,8 @@ docstring にある（`rescore_sf_sections_arc.py` なら 151 行、`extract_sf_
 - **δ は構成の属性で、CLI からは渡せない。** `sections.yaml` の `meta.aggregation.delta_ms` に置く。
   `sf_aggregate_run.py --delta-ms` は廃止した（観測量に昇格した後も残すと**二重に当たる**）。
   感度解析は `sf_window_sensitivity.py --deltas-ms`。**既定値は置かない** —— δ は
-  ルート・車両ごとの定数なので、変わったら `sf_delta_identity.py lag` で測り直す
+  ルート・車両ごとの定数なので、変わったら `sf_delta_identity.py lag` で測り直す。
+  キャンペーンは**初日の走行で自動的に測る**（`delta_ms: measure`）
 - **生 bag と replay を混ぜない。** 同じ走行でも 80 m 窓で x̂ が 0.11% 違う。`pose_source` が
   `FATAL_KEYS` に入っているので自動で割れるが、割れたら別母集団として扱うこと
 - **旧 `passes.csv` は読めない（意図的）。** Phase A 前のものは `x_hat_regress_arc` が無いので
@@ -159,13 +162,20 @@ docstring にある（`rescore_sf_sections_arc.py` なら 151 行、`extract_sf_
   窓くじを固定値で見積もるとルートによって 3 倍外す
 - **δ の帰属は 63〜100% が車両側までしか絞れていない。** $L_{imu}$ が唯一の未知量で、
   `/sensing/imu/from_can_bus` を記録すれば閉じる
-- **キャンペーンは δ を 45.9 ms で凍結して回すが、対象期間中に車両 ID が切り替わる**
-  （2026-08-24 → 08-25、重なり 0 日）。上の「δ は構成の属性」の規則と衝突していて、
-  08-24 を挟んだ x̂ の系統差は車両の違いか δ のずれか切り分けられない
-- **キャンペーンの群の自動決定は未実装**（`bootstrap.groups` に手書きが要る）。
-  **webauto を叩く経路は実データで未検証**
-- **PCD 地図の変更は検知できない。** `area_map_version_id` は LL2 を含む版 ID で PCD の変化を
-  直接は表さず、**生 bag に PCD は入っていないので bag だけからは原理的に判定できない**
+- **δ を測り直すと母集団が切れる。** δ は `FATAL_KEYS` なので、値が変われば
+  `config_fingerprint` が必ず割れる。キャンペーンは**自動では測り直さない** ——
+  車両が変わったら `delta_stale` を出すだけで、実行は `--redo delta` の手動トリガ。
+  測り直したらその日から新しい母集団になり、ベースラインを取り直すまで `baseline_pending`
+- **生 bag の δ は replay の δ と違う。** 同じツールで測って 07-14 の生 bag 37.8 ms
+  （SE 2.6、19 走行）に対し 07-23 の replay は 49.9 ms。pose が違うので当然だが、
+  **差 12 ms は 80 m 区間で 0.0071%** に効くので、replay で測った値を実機に当ててはいけない
+- **PCD 地図の変更は、bag の外から検知する**（2026-10-14）。`area_map_version_id` は LL2 を
+  含む版 ID なので PCD の変化を直接は表さず、**生 bag に PCD は入っていない**。代わりに
+  車両に配られたのと同じ地図を `webauto map area-map pull` で取り直し、**測定区間の周辺
+  タイルの内容ダイジェスト**で母集団を分ける（`sf_map_digest.py` / `map_digests.yaml`、
+  [設計書 §6.4.7](../docs/localization/design/技術レビュー用設計書_6_運用設計.md)）。
+  **NDT パラメータとキャリブレーションには今も材料が無く**、`policy.yaml` の
+  `epochs:` 宣言で受ける
 
 ## 資料
 
@@ -175,6 +185,7 @@ docstring にある（`rescore_sf_sections_arc.py` なら 151 行、`extract_sf_
 | [概要設計書](../docs/localization/design/オフライン車速SF測定ツール_概要設計書.md) | 何を作り、どこまで動いていて、何が分かったか。**理由と導出は書かない** |
 | [技術レビュー用設計書](../docs/localization/design/技術レビュー用設計書_0_目次.md) | 設計判断の導出・実測表・比較した案・変更履歴。§2 設計の骨格 / §3 システム構成 / §4 観測量と統計モデル / §5 検証と実測結果 / §6 運用設計 |
 | [キャンペーン計画](../docs/localization/campaign/campaign_automation_plan.md) | `sf_campaign.py` の設計と現状、実データ調査、残っている課題 |
+| [キャンペーン結果評価](../docs/localization/campaign/campaign_result_evaluation.md) | **半年 191 日の結果を読む（2026-10-09）。「タイヤ摩耗を追跡できるか」への回答。** 離散ステップは 08-04 の 1 回（−0.23%）だけで、地図は半年間不変。段差の切り分けは「%が揃うか絶対量が揃うか」で行う |
 | [Phase A〜D の記録](../docs/localization/README.md) | 観測量の昇格（A）/ 走行を積む（B）/ 日効果の切り分け（C）/ 判定機構（D）の計画と実施記録 |
 | [σ_run 実施記録](../docs/localization/sigma_run/verify_speed_scale_estimator/sigma_run_odaiba_shinagawa_20260909.md) | 一次資料。§14 実装 #1〜#5、§16 窓依存の機構、§17 δ の正体、§18 推定量の比較 |
 

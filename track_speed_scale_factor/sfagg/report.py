@@ -73,6 +73,14 @@ def fig_runs(details: Mapping[str, Mapping]):
     fig, axes = plt.subplots(n, 1, figsize=(9.0, 2.9 * n), squeeze=False)
     for ax, (label, d) in zip(axes[:, 0], details.items()):
         runs = list(d.get("runs") or ())
+        # **判定群が空の群でも落ちないこと。** 日次キャンペーンは走行が 1 本も無い日にも
+        # 判定を回すので、`x_bar` / `dead_band` / `delta` が `None` のまま来る。
+        if not runs or d.get("x_bar") is None or d.get("dead_band") is None:
+            ax.text(0.5, 0.5, f"① {label}: 判定群が空（N={d.get('n', 0)}）",
+                    ha="center", va="center", transform=ax.transAxes, color=INK,
+                    fontsize=10)
+            ax.set_axis_off()
+            continue
         xs = list(range(len(runs)))
         ys = [r["x_hat_run"] for r in runs]
         xb = d["x_hat_base"]

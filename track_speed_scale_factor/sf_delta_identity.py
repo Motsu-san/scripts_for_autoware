@@ -42,7 +42,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import datetime as dt
 import glob
+import json
 import math
 import sqlite3
 import struct
@@ -52,6 +54,9 @@ from pathlib import Path
 import numpy as np
 
 TOOL = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOL))
+from sfagg import bagio  # noqa: E402
+
 BASE = Path.home() / ("rosbag_replay/x2_dev_e14508f0-5cc8-410c-886b-23aea4a8d5d8"
                       "_20260723_090000")
 SW = ["113252", "120221", "123714", "140755", "143704", "150721", "162105"]
@@ -167,6 +172,82 @@ def read_imu(db: Path) -> np.ndarray:
         (ax,) = struct.unpack_from("<d", d, off + 25 * 8)
         out.append((t * 1e-9, wz, ax))
     return np.asarray(out, dtype=float)
+
+
+# ---------------------------------------------------------------------------
+# lag モードの読み出しは `sfagg.bagio` に寄せた (2026-10-08)
+# ---------------------------------------------------------------------------
+# `read_pose` / `read_vel` / `read_imu` は **sqlite3 直読みなので db3 しか読めない**。
+# キャンペーンの入力は `pull-filtered-rosbag` が返す **mcap** なので、そのままでは
+# δ を実走データで測れなかった (計画書 P7)。`rescore_sf_sections_arc.py` に P4 で
+# やったのと同じ載せ替えをここにも入れる。推定の中身 (`lag_fit` / `block_est` /
+# `_prep`) には一切触っていない。
+#
+# 得たもの: mcap が読める / 分割 bag をまとめて 1 走行として読める / 型の取り違えを
+# 読む前に弾ける。**挙動が 1 点変わる**: `_rows` は bag の**記録時刻順**に返すが、
+# `bagio` は**メッセージの stamp 順**に並べ直す。`_prep` は `np.diff` で隣接差を
+# 取るので昇順が前提であり、記録順と stamp 順が食い違う bag では以前のほうが誤っていた。
+#
+# `read_*` 3 本は `stamp` / `gnss` モードがまだ使うので残してある。
+def _f(v) -> float | None:
+    """JSON に出す float。NaN / inf は `null` にする (読み手が見落とさないように)。"""
+    v = float(v)
+    return v if math.isfinite(v) else None
+
+
+class LagSignalError(RuntimeError):
+    pass
+
+
+def _abs_s(ch) -> np.ndarray:
+    """stamp を**絶対秒**にする。`Channel.t_s` は先頭からの相対なので使わない。"""
+    return ch.t_ns.astype(np.float64) * 1e-9
+
+
+def load_lag_signals(spec) -> tuple[np.ndarray, np.ndarray, np.ndarray, object]:
+    """`lag` に要る 3 系列を読む。db3 / mcap / 分割のカンマ区切りのどれでもよい。
+
+    返りは `read_pose` / `read_vel` / `read_imu` と**同じ形**:
+      P (t_s, x, y, yaw_unwrapped) / V (t_s, v_long, heading_rate) / I (t_s, wz, ax)
+    4 つめは `bagio.RunData` (警告を取るため)、5 つめは pose の出どころ。
+
+    `keys` を 3 本に絞ってあるので **ndt の再構成は走らない** (δ に ndt は要らない)。
+    """
+    rb = bagio.open_run(str(spec))
+    run = rb.load(topic_map={"pose": POSE, "velocity": VEL, "imu": IMU},
+                  keys=("pose", "velocity", "imu"))
+    ch = {}
+    for key in ("pose", "velocity", "imu"):
+        c = run.channels.get(key)
+        if c is None or len(c.t_ns) < 2:
+            raise LagSignalError(
+                f"{spec}: {key} ({run.topic_map.get(key)}) が無い、または 2 件未満")
+        ch[key] = c
+    q = ch["pose"]
+    yaw = np.unwrap(np.arctan2(2.0 * (q["qw"] * q["qz"] + q["qx"] * q["qy"]),
+                               1.0 - 2.0 * (q["qy"] ** 2 + q["qz"] ** 2)))
+    P = np.column_stack([_abs_s(q), q["x"], q["y"], yaw])
+    v = ch["velocity"]
+    V = np.column_stack([_abs_s(v), v["longitudinal_velocity"], v["heading_rate"]])
+    i = ch["imu"]
+    I = np.column_stack([_abs_s(i), i["wz"], i["ax"]])
+    return P, V, I, run, pose_source_of(rb)
+
+
+def pose_source_of(rb) -> str:
+    """pose の出どころを **トピックの有無だけ** で判定する。
+
+    `bagio.infer_pose_source()` は `meta["ndt_source"]` を見るが、それは ndt を
+    実際に読んだ (= 再構成した) 後にしか入らない。δ に ndt は要らないので読んで
+    いない —— そのまま呼ぶと「決められないので既定」で **replay と誤って出る**。
+    判定の材料 (生 bag に `initial_to_result_relative_pose` が無い) は同じなので、
+    索引だけで同じ結論を出す。索引はもう読んであるので費用はゼロ。
+    """
+    if rb.has(bagio.DEFAULT_TOPICS["ndt"]):
+        return bagio.POSE_SOURCE_REPLAY
+    if all(rb.has(t) for t in bagio.NDT_RECON_TOPICS.values()):
+        return bagio.POSE_SOURCE_VEHICLE_RAW
+    return "unknown"
 
 
 def read_gnss_pose(db: Path) -> np.ndarray:
@@ -371,8 +452,9 @@ def mode_stamp(a) -> None:
 # ---------------------------------------------------------------------------
 # mode: lag
 # ---------------------------------------------------------------------------
-def _prep(db: Path, vmin: float, shift_pose_ms: float):
-    P, V, I = read_pose(db), read_vel(db), read_imu(db)
+def _prep(sig: tuple, vmin: float, shift_pose_ms: float):
+    """`load_lag_signals()` の (P, V, I) から窓を作る。**中身は改修前のまま。**"""
+    P, V, I = sig[0], sig[1], sig[2]
     if shift_pose_ms:
         P = P.copy()
         P[:, 0] += shift_pose_ms * 1e-3
@@ -394,14 +476,35 @@ def _prep(db: Path, vmin: float, shift_pose_ms: float):
     return pose, veh, V, I
 
 
-def mode_lag(a) -> None:
+def _lag_sources(a) -> list[tuple[str, object]]:
+    """`(run_id, bag の指定)` の列を作る。`--bag` と `--base/--runs` は排他。
+
+    `--bag rid=path[,path]` が実データ (生 bag / mcap / 分割) の経路。
+    `--base` + `--runs` は replay の db3 を glob で探す従来の経路で、
+    過去の結果を再現するために残してある。
+    """
     global BASE
+    if a.bag:
+        if a.runs not in ("", "all"):
+            raise SystemExit("--bag と --runs は同時に使えない")
+        out = []
+        for spec in a.bag:
+            rid, _, paths = spec.partition("=")
+            if not paths:
+                raise SystemExit(f"--bag は rid=path の形で渡す: {spec!r}")
+            out.append((rid, paths))
+        return out
     if getattr(a, "base", None):
         BASE = Path(a.base).expanduser()   # Phase B: 07-27 以降の取得日フォルダ
+    rids = SW + NE if a.runs in ("", "all") else (
+        SW if a.runs == "sw" else NE if a.runs == "ne" else a.runs.split(","))
+    return [(rid, find_replay_db(rid)) for rid in rids]
+
+
+def mode_lag(a) -> None:
     lo, hi, st = (float(x) for x in a.tau_ms.split(","))
     taus = np.arange(lo, hi + 0.5 * st, st) * 1e-3
-    rids = SW + NE if a.runs == "all" else (
-        SW if a.runs == "sw" else NE if a.runs == "ne" else a.runs.split(","))
+    sources = _lag_sources(a)
 
     print(f"tau 格子 {lo}..{hi} ms / step {st} / vmin {a.vmin} m/s"
           + (f" / pose を人工的に {a.shift_pose_ms:+.0f} ms ずらす (符号の検証)"
@@ -413,31 +516,59 @@ def mode_lag(a) -> None:
     print(hdr)
     print("-" * len(hdr))
     rows = []
-    for rid in rids:
-        pose, veh, V, I = _prep(find_replay_db(rid), a.vmin, a.shift_pose_ms)
+    per_run: list[dict] = []
+    pose_sources: set[str] = set()
+    skipped: list[tuple[str, str]] = []
+    for rid, src in sources:
+        try:
+            sig = load_lag_signals(src)
+        except (LagSignalError, bagio.BagError) as e:
+            # **測れない走行は飛ばして続ける。** 1 本の欠落で初日の δ が
+            # 丸ごと測れなくなるほうが害が大きい (件数は JSON に残す)。
+            skipped.append((rid, str(e)))
+            print(f"{rid:>8s}  -- 読めないので飛ばす: {e}")
+            continue
+        pose_sources.add(sig[4])
+        pose, veh, V, I = _prep(sig, a.vmin, a.shift_pose_ms)
         res = {}
         for key, e, y, th, vh in (
                 ("pose_imu", pose, pose["dyaw"], I[:, 0], I[:, 1]),
                 ("veh_imu", veh, veh["dpsi"], I[:, 0], I[:, 1]),
                 ("pose_wheel", pose, pose["darc"], V[:, 0], V[:, 1])):
-            t, _, g, _rms = lag_fit(e["e_lo"], e["e_hi"], y, th, vh, taus)
+            t, _, g, rms = lag_fit(e["e_lo"], e["e_hi"], y, th, vh, taus)
             b = block_est(e["e_lo"], e["e_hi"], y, th, vh, taus, a.nblock)
             se = b.std(ddof=1) / math.sqrt(len(b)) if len(b) > 1 else float("nan")
-            res[key] = (t, g, se)
+            res[key] = (t, g, se, rms, len(b))
         grp = "SW" if rid in SW else "NE" if rid in NE else "?"
         p, v, w = res["pose_imu"], res["veh_imu"], res["pose_wheel"]
         print(f"{rid:>8s} {grp:>3s} | {p[0] * 1e3:12.1f} ±{p[2] * 1e3:5.1f} {p[1]:6.3f} "
               f"| {v[0] * 1e3:11.1f} ±{v[2] * 1e3:5.1f} {v[1]:6.3f} "
               f"| {w[0] * 1e3:13.1f} ±{w[2] * 1e3:5.1f} {w[1]:8.5f}")
         rows.append((rid, grp, p[0], v[0], w[0]))
+        per_run.append({
+            "run_id": rid, "group": grp, "bag": str(src),
+            "delta_ms": _f(-w[0] * 1e3), "tau_pose_wheel_ms": _f(w[0] * 1e3),
+            "se_ms": _f(w[2] * 1e3), "gain": _f(w[1]), "resid_rms": _f(w[3]),
+            "n_block": int(w[4]),
+            "tau_pose_imu_ms": _f(p[0] * 1e3), "tau_veh_imu_ms": _f(v[0] * 1e3),
+            "n_window_pose": int(len(pose["e_lo"])),
+        })
 
+    if not rows:
+        raise SystemExit("δ を測れる走行が 1 本も無い")
     A = np.array([[r[2], r[3], r[4]] for r in rows]) * 1e3
     print()
     for j, name in enumerate(("(1) L_pose - L_imu", "(2) L_veh  - L_imu",
                               "(3) L_pose - L_wheel")):
         c = A[:, j]
-        print(f"  {name:22s} mean {c.mean():7.1f} ms  sd {c.std(ddof=1):5.1f}  "
-              f"SE {c.std(ddof=1) / math.sqrt(len(c)):4.1f}  "
+        # 走行 1 本だと `std(ddof=1)` が NaN + 警告を出す。「散らばりは測れていない」
+        # を NaN として印字すると読み手が 0 と取り違えるので、文言で出す。
+        if len(c) > 1:
+            sd = float(c.std(ddof=1))
+            spread = f"sd {sd:5.1f}  SE {sd / math.sqrt(len(c)):4.1f}"
+        else:
+            spread = "sd/SE なし (1 本)"
+        print(f"  {name:22s} mean {c.mean():7.1f} ms  {spread}  "
               f"range [{c.min():.1f}, {c.max():.1f}]")
     sw = np.array([r[2] for r in rows if r[1] == "SW"]) * 1e3
     ne = np.array([r[2] for r in rows if r[1] == "NE"]) * 1e3
@@ -446,10 +577,36 @@ def mode_lag(a) -> None:
         print(f"  (1) の方向差: SW {sw.mean():.1f} vs NE {ne.mean():.1f}  "
               f"差 {sw.mean() - ne.mean():+.1f} ± {se:.1f} ms  t={(sw.mean() - ne.mean()) / se:+.2f}")
     d = -A[:, 2]
+    # **n=1 でも落ちないようにする。** `np.std(ddof=1)` は 1 本だと NaN を返すので、
+    # 「散らばりは測れていない」を NaN ではなく None として出す (JSON 側も null)。
+    d_sd = float(d.std(ddof=1)) if len(d) > 1 else float("nan")
+    d_se = d_sd / math.sqrt(len(d)) if len(d) > 1 else float("nan")
     print()
-    print(f"  delta = L_wheel - L_pose = {d.mean():.1f} ms (sd {d.std(ddof=1):.1f}, "
-          f"SE {d.std(ddof=1) / math.sqrt(len(d)):.1f})   [§7.3 の 45.9 ms と対応]")
+    print(f"  delta = L_wheel - L_pose = {d.mean():.1f} ms "
+          + (f"(sd {d_sd:.1f}, SE {d_se:.1f})" if len(d) > 1 else "(走行 1 本。sd/SE は出ない)")
+          + "   [§7.3 の 45.9 ms と対応]")
     lpi = A[:, 0].mean()
+
+    if a.json:
+        doc = {
+            "schema_version": 1,
+            "delta_ms": _f(d.mean()),
+            "sd_ms": _f(d_sd), "se_ms": _f(d_se),
+            "n_runs": len(rows), "n_skipped": len(skipped),
+            "measured_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "pose_source": sorted(pose_sources),
+            "vmin": a.vmin, "tau_grid_ms": a.tau_ms, "nblock": a.nblock,
+            "shift_pose_ms": a.shift_pose_ms,
+            "tau_pose_imu_mean_ms": _f(lpi),
+            "runs": per_run,
+            "skipped": [{"run_id": r, "why": w} for r, w in skipped],
+        }
+        out = Path(a.json).expanduser()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n",
+                       encoding="utf-8")
+        print(f"  -> {out}")
+
     if a.shift_pose_ms:
         print("  (pose を人工的にずらしているので収支は出さない。"
               "(1) と (3) が同じだけ動けば符号規約は正しい)")
@@ -607,9 +764,14 @@ def main() -> None:
     p.set_defaults(func=mode_stamp)
 
     p = sub.add_parser("lag", help="IMU を第 3 の時計にしたラグ推定")
-    p.add_argument("--runs", default="all", help="all | sw | ne | カンマ区切りの rid")
+    p.add_argument("--runs", default="", help="all | sw | ne | カンマ区切りの rid (replay 経路)")
     p.add_argument("--base", default="",
                    help="取得日フォルダ (既定: 07-23)。Phase B の δ QC は取得日ごとにここを差し替える")
+    p.add_argument("--bag", action="append", default=[], metavar="RID=PATH[,PATH]",
+                   help="走行ごとの bag。db3 / mcap / 分割のカンマ区切り。"
+                        "キャンペーンの経路 (--runs とは排他)")
+    p.add_argument("--json", default="", metavar="PATH",
+                   help="結果を JSON で書く (δ を sections.yaml に流すための機械可読出力)")
     p.add_argument("--vmin", type=float, default=3.0)
     p.add_argument("--tau-ms", default="-200,200,2", help="lo,hi,step [ms]")
     p.add_argument("--nblock", type=int, default=8)

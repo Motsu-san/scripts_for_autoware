@@ -34,6 +34,8 @@ import numpy as np
 
 from . import aggregate as sfagg2
 from . import config as sfcfg
+from . import mapdigest
+from . import runmeta
 from . import stats as sfst
 
 BASELINE_SCHEMA_VERSION = 1
@@ -66,9 +68,26 @@ def load_runs(paths: Sequence[Path]) -> list[dict]:
     return runs
 
 
-# 評価に使う列 (Phase C-ex §9-2)。`x_hat_run` が主。`x_hat_run_latcorr` は横位置補正つきの
-# 併記列で、`--lat-corrected` のときだけ使う。**列を替えても x_hat_run 自体は触らない。**
-X_COLUMNS: tuple[str, ...] = ("x_hat_run", "x_hat_run_latcorr")
+# 評価に使う列。`x_hat_run` が主。**列を替えても x_hat_run 自体は触らない。**
+#   `x_hat_run_latcorr` 横位置補正つき (Phase C-ex §9-2)。**Stage 2 が run.json に書く**
+#   `x_hat_run_tcorr`   気温補正つき (2026-10-13)。**この層が注入する** (`apply_temp_correction`)
+#
+# 2 つは出どころが違う。横位置は `lat_off_med_m` が passes.csv にあるので Stage 2 で当たるが、
+# 気温は `road_state.json` にしかなく、それが揃うのは `road` 段 = **Stage 2 の後**
+# (`sfagg.campaign.DAY_STEPS` の順序)。だから気温だけはここで当てる。
+X_COLUMNS: tuple[str, ...] = ("x_hat_run", "x_hat_run_latcorr", "x_hat_run_tcorr")
+
+# この層が注入する列。`split_accept` に渡してはいけない (run.json には無いので必ずエラーになる)。
+INJECTED_COLUMNS: tuple[str, ...] = ("x_hat_run_tcorr",)
+
+
+def _finite(v) -> Optional[float]:
+    """数値に読めて有限なら float、それ以外は None。"""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
 
 
 def x_of(r: dict, column: str = "x_hat_run") -> Optional[float]:
@@ -84,6 +103,9 @@ def split_accept(runs: Sequence[dict], column: str = "x_hat_run"
     Stage 2) を **棄却ではなくエラー** にする — 列が無いのは「補正できなかった」ではなく
     「古い Stage 2 で集計した」なので、再集計 (`sf_aggregate_run.py`) が正しい対処。
     """
+    if column in INJECTED_COLUMNS:
+        raise ValueError(f"{column} は run.json に無い (この層が注入する列)。"
+                         "採否は主列で決めてから apply_temp_correction() を通すこと")
     ok, rejected = [], []
     for r in runs:
         rid = str(r.get("run_id") or Path(r["_path"]).name)
@@ -175,13 +197,242 @@ def apply_road_state(cur: Sequence[dict], base: Sequence[dict], road: Optional[d
     return kept, rejected, missing, wet_base
 
 
+def temp_spec_of(r: Mapping) -> Optional[dict]:
+    """run / baseline.json の気温補正の定義 (無ければ None)。"""
+    tc = r.get("temperature_correction")
+    return dict(tc) if isinstance(tc, dict) and tc else None
+
+
+def normalize_temp_spec(spec) -> Optional[dict]:
+    """`policy.yaml` の `population.temperature_correction` を正規化する。`None` なら補正しない。
+
+    **`load_policy` は未知キーを素通しする**ので、書き間違いを黙って無視しないよう
+    ここで明示的に落とす。返すのは `{beta_t_per_k, t_ref_c[, source]}`。
+    """
+    if spec is None:
+        return None
+    if not isinstance(spec, dict):
+        raise SystemExit("エラー: population.temperature_correction は辞書で書くこと "
+                         f"(beta_t_per_k / t_ref_c / source): {spec!r}")
+    if "beta_t_per_k" not in spec:
+        raise SystemExit("エラー: population.temperature_correction に beta_t_per_k が無い "
+                         f"(例: beta_t_per_k: 9.0e-5  # +0.090 %/10K): {sorted(spec)}")
+    try:
+        beta = float(spec["beta_t_per_k"])
+        tref = float(spec.get("t_ref_c", 0.0))
+    except (TypeError, ValueError):
+        raise SystemExit("エラー: population.temperature_correction の beta_t_per_k / t_ref_c "
+                         f"が数値でない: {spec!r}") from None
+    if not (math.isfinite(beta) and math.isfinite(tref)):
+        raise SystemExit(f"エラー: population.temperature_correction が非有限: {spec!r}")
+    out = {"beta_t_per_k": beta, "t_ref_c": tref}
+    if spec.get("source"):
+        out["source"] = str(spec["source"])
+    return out
+
+
+def apply_temp_correction(runs: Sequence[dict], road: Optional[dict],
+                          spec: Optional[dict]) -> tuple[list[dict], list[str]]:
+    """気温補正つきの併記列 `x_hat_run_tcorr` を走行に注入する。**x_hat_run は動かさない。**
+
+        x̂_tcorr = x̂_run − βT·(T − T_ref)
+
+    **加算にしてある。** βT は日平均 x̄ を気温に線形回帰して得た係数なので、当て方も加算が
+    一致する。物理は実効転がり半径の乗算変化だが、x̂ ≈ 1 なので差は補正量の 0.2%
+    (絶対で 2e-7) しかなく、代わりに **Δ も σ̂ も T_ref の取り方に依らない**(定数シフト)
+    という性質が厳密に成り立つ。横位置補正 (`sfagg.sections.LateralCorrection`) と同じ流儀。
+
+    **区間ごとに当てても走行代表値に当てても厳密に等価** —— βT は全区間共通なので
+    Σ w_s (x̂_s − c) = (Σ w_s x̂_s) − c (Σ w_s = 1)。横位置補正は区間固有なので Stage 2 で
+    当てる必要があったが、気温にはその制約が無い
+    (根拠: `docs/localization/report/investigations/wear_slope_temperature_confound.md` §6.1)。
+
+    気温 (`road_state.json` の `temp_c`) が引けない走行は `x_hat_run_tcorr = None` にする
+    —— **部分集合を作らない**。返すのは `(注入後の走行, 気温が引けなかった run_id)`。
+
+    `spec` が `None` のときは補正せず、列を主列と同値・定義を空辞書にして**縮退させる**
+    (横位置補正が無い群でも Stage 2 が同じ形で書くのに合わせる。スキーマを分岐させない)。
+    走行の辞書はその場で書き換える (追加のみ)。
+    """
+    out = list(runs)
+    if spec is None:
+        for r in out:
+            r["x_hat_run_tcorr"] = x_of(r, "x_hat_run")
+            r["temperature_correction"] = {}
+        return out, []
+    beta, tref = float(spec["beta_t_per_k"]), float(spec["t_ref_c"])
+    runs_road = (road or {}).get("runs") or {}
+    missing: list[str] = []
+    for r in out:
+        rid = str(r.get("run_id"))
+        t = _finite(((runs_road.get(rid) or {}).get("temp_c")))
+        x = x_of(r, "x_hat_run")
+        if t is None:
+            missing.append(rid)
+        r["x_hat_run_tcorr"] = None if (t is None or x is None) else x - beta * (t - tref)
+        r["temperature_correction"] = dict(spec)
+    return out, missing
+
+
+# ---------------------------------------------------------------------------
+# 測定エポックと、車両が使った PCD 地図 (設計書 §6.4 / 実装計画 §S3〜S5)
+# ---------------------------------------------------------------------------
+# エポックを切る理由。**観測できるもの / 宣言しかないもの**が混ざっている:
+#   pcd_map         地図の差し替え。`pcd_digest` が別経路で自動的に捕まえる
+#   autoware_deploy Autoware 版。`run_meta.json` の `autoware_version` で事後検証できる
+#   ndt_param       NDT のパラメータ。**ツールからは見えない。宣言だけが頼り**
+#   calibration     センサキャリブレーション。同上
+#   maintenance     整備・点検・タイヤ交換/ローテーション。同上
+#
+# `maintenance` は 2026-10-14 に足した。設計書 §6.4 の 4 値には無かったが、**実際に踏んだ
+# 唯一のエポック境界 (2026-08-04 の 3 ヶ月点検、x̂ が 3 区間そろって −0.24%)** がこれで、
+# 無いと一番起きる事象を宣言できない。
+EPOCH_REASONS: tuple[str, ...] = ("pcd_map", "ndt_param", "calibration",
+                                  "autoware_deploy", "maintenance")
+
+# 宣言が 1 つも無いときのエポック。**既存の走行の鍵を動かさない**ために NA ではなくこの値。
+DEFAULT_EPOCH_ID = "E0"
+
+# `policy.yaml` の `population.pcd_digest`。
+#   require 判定群とベースラインの全走行が登録済みの版であることを要求する (既定)
+#   ignore  地図の軸を鍵から外す。**過去の未確認分を 1 群に残したまま回すとき**に使う
+PCD_DIGEST_MODES: tuple[str, ...] = ("require", "ignore")
+
+
+def normalize_epochs(spec) -> list[dict]:
+    """`policy.yaml` の `epochs:` を正規化して時系列順に返す。
+
+    1 件は `{id, started, reason, declared_by, note}`。`started` は `YYYY-MM-DD` か
+    `YYYY-MM-DDTHH:MM` (JST)。**日内で境界が割れる場合がある**ので時刻まで許す
+    (2026-08-04 は日内で地図版が割れた実績がある)。
+    """
+    if spec is None:
+        return []
+    if not isinstance(spec, (list, tuple)):
+        raise SystemExit(f"エラー: epochs: はリストで書くこと: {spec!r}")
+    out: list[dict] = []
+    seen: set[str] = set()
+    for i, e in enumerate(spec):
+        if not isinstance(e, Mapping):
+            raise SystemExit(f"エラー: epochs[{i}] が辞書でない: {e!r}")
+        eid = str(e.get("id") or "").strip()
+        if not eid:
+            raise SystemExit(f"エラー: epochs[{i}] に id が無い")
+        if eid in seen:
+            raise SystemExit(f"エラー: epochs の id が重複している: {eid}")
+        seen.add(eid)
+        reason = str(e.get("reason") or "")
+        if reason not in EPOCH_REASONS:
+            raise SystemExit(f"エラー: epochs[{eid}].reason は {EPOCH_REASONS} のどれか: "
+                             f"{reason!r}")
+        started = _parse_epoch_start(e.get("started"), eid)
+        if not e.get("declared_by"):
+            raise SystemExit(f"エラー: epochs[{eid}] に declared_by が無い "
+                             "(誰が受け取って切ったかが台帳に残らない)")
+        out.append({"id": eid, "started": started, "reason": reason,
+                    "declared_by": str(e["declared_by"]), "note": str(e.get("note") or "")})
+    out.sort(key=lambda d: d["started"])
+    return out
+
+
+def _parse_epoch_start(v, eid: str) -> datetime:
+    if v is None:
+        raise SystemExit(f"エラー: epochs[{eid}] に started が無い")
+    s = str(v).strip().replace(" ", "T")
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s, fmt).replace(tzinfo=JST)
+        except ValueError:
+            continue
+    raise SystemExit(f"エラー: epochs[{eid}].started の形式が YYYY-MM-DD[THH:MM] でない: {v!r}")
+
+
+def run_datetime(r: Mapping) -> Optional[datetime]:
+    """走行の開始時刻 (JST)。`run_date()` が日付だけなのに対し、こちらは時刻まで。
+
+    エポックの境界が日内に落ちることがあるので、突き合わせはこちらで行う。
+    時刻が取れない走行 (baseline.json から復元したもの) は日付の 00:00 として扱う。
+    """
+    bags = ((r.get("inputs") or {}).get("stage1_bags")) or {}
+    ns = bags.get("start_ns")
+    if ns is None:
+        for b in bags.get("bags") or []:
+            if b.get("start_ns") is not None:
+                ns = b["start_ns"]
+                break
+    if ns is not None:
+        return datetime.fromtimestamp(int(ns) / 1e9, tz=JST)
+    d = run_date(r)
+    return datetime.strptime(d, "%Y-%m-%d").replace(tzinfo=JST) if d else None
+
+
+def epoch_of(r: Mapping, epochs: Sequence[Mapping]) -> str:
+    """走行 1 本が属するエポック。`started <= 走行開始` の最後の宣言。
+
+    **宣言より前の走行は `E0`。** 宣言を足しても、それ以前の走行の鍵は動かない。
+    """
+    if not epochs:
+        return DEFAULT_EPOCH_ID
+    t = run_datetime(r)
+    if t is None:
+        return DEFAULT_EPOCH_ID
+    cur = DEFAULT_EPOCH_ID
+    for e in epochs:                      # normalize_epochs が時系列順にしてある
+        if e["started"] <= t:
+            cur = e["id"]
+    return cur
+
+
+def epoch_by_id(epochs: Sequence[Mapping], eid: str) -> Optional[dict]:
+    return next((dict(e) for e in epochs if e["id"] == eid), None)
+
+
+def annotate_runs(runs: Sequence[dict], *, epochs: Sequence[Mapping] = (),
+                  pcd_mode: str = "require", vehicle_meta: Optional[Mapping] = None,
+                  registry: Optional[Mapping] = None) -> list[dict]:
+    """グループ鍵の材料 (`_pcd_digest` / `_epoch_id`) を走行に差す。
+
+    **run.json は書き換えない** (`_date` と同じ流儀で、読み込んだ dict にだけ足す)。
+    鍵に入れて `config_fingerprint` に入れないのはそのため —— レジストリや宣言を
+    後から直しても、**Stage 3 を回し直すだけ**で済む。
+
+    `pcd_mode="ignore"` のときは地図の軸を使わない (`"-"`)。過去の走行で
+    `area_map_version_id` が未登録のまま 1 群に残す運用がこれ。
+    """
+    if pcd_mode not in PCD_DIGEST_MODES:
+        raise SystemExit(f"エラー: population.pcd_digest は {PCD_DIGEST_MODES} のどれか: "
+                         f"{pcd_mode!r}")
+    reg = registry
+    if pcd_mode != "ignore" and reg is None:
+        reg = mapdigest.load_registry()
+    for r in runs:
+        r[sfcfg.EPOCH_ID_KEY] = epoch_of(r, epochs)
+        # **地図版は `ignore` でも記録する。** 鍵に使わないだけで、
+        # 「このベースラインはどの版で測ったか」は残しておかないと後から辿れない
+        # (`build_baseline` の `map_versions`)。
+        vm = runmeta.of_run(r, vehicle_meta)
+        r["_map_version"] = vm.get("area_map_version_id")
+        r[sfcfg.PCD_DIGEST_KEY] = (
+            mapdigest.IGNORED_DIGEST if pcd_mode == "ignore"
+            else mapdigest.resolve_digest(vm.get("area_map_version_id"),
+                                          r.get("sections_geometry_sha256"), reg))
+    return list(runs)
+
+
+def unknown_pcd_runs(runs: Sequence[Mapping]) -> list[tuple[str, Optional[str]]]:
+    """地図ダイジェストを解決できなかった走行 `(run_id, area_map_version_id)`。"""
+    return [(str(r.get("run_id")), r.get("_map_version")) for r in runs
+            if r.get(sfcfg.PCD_DIGEST_KEY) == mapdigest.UNKNOWN_DIGEST]
+
+
 def population_issues(base: Sequence[dict], cur: Sequence[dict],
                       baseline_doc: Optional[dict], column: str = "x_hat_run") -> list[str]:
     """同じ母集団として足してよいかの検査。**1 件でもあれば exit 2。**
 
-    `column == "x_hat_run_latcorr"` のときは、横位置補正の定義 (区間ごとの slope / ref) が
-    走行間とベースラインで一致していることも要求する。補正定義は fingerprint に入れていない
-    (x_hat_run を動かさないため) ので、ここが唯一の検査点。
+    `column` が併記列のときは、補正の定義が走行間とベースラインで一致していることも要求する。
+    補正定義は fingerprint に入れていない (x_hat_run を動かさないため) ので、ここが唯一の検査点。
+      `x_hat_run_latcorr` 横位置補正 (区間ごとの slope / ref)
+      `x_hat_run_tcorr`   気温補正 (beta_t_per_k / t_ref_c)
     """
     issues: list[str] = []
     allruns = list(base) + list(cur)
@@ -198,18 +449,54 @@ def population_issues(base: Sequence[dict], cur: Sequence[dict],
         if not any(lateral_spec_of(r) for r in allruns):
             issues.append("--lat-corrected だが、どの走行にも横位置補正の定義が無い "
                           "(sections.yaml の区間エントリに lateral_correction が無い)")
-    groups = sfcfg.group_runs(allruns)
+    if column == "x_hat_run_tcorr":
+        # **係数が違う走行を混ぜると、補正後の x̂ が別物として平均される。** 横位置補正と
+        # 同じく fingerprint に入れていないので、ここが唯一の検査点。`source` は記録用なので見ない。
+        def _key(r: Mapping) -> str:
+            sp = temp_spec_of(r) or {}
+            return json.dumps({k: sp.get(k) for k in ("beta_t_per_k", "t_ref_c")}, sort_keys=True)
+
+        specs = {_key(r) for r in allruns}
+        if len(specs) > 1:
+            issues.append(f"気温補正の定義 (temperature_correction) が走行間で違う: {sorted(specs)}")
+        if baseline_doc is not None:
+            # **空でも通さない。** 気温補正を入れずに凍結したベースラインを補正つきで使うと、
+            # Δ の片側だけ補正された値になる (横位置補正は Stage 2 が必ず列を書くので
+            # この状態になりえないが、気温はここで注入するので起こりうる)。
+            if temp_spec_of(baseline_doc) is None:
+                issues.append("baseline.json に temperature_correction が無い "
+                              "(気温補正を入れずに凍結したベースライン)。--write-baseline で作り直すこと")
+            elif _key(baseline_doc) not in specs:
+                issues.append(f"baseline.json の temperature_correction {_key(baseline_doc)} と"
+                              f"走行の定義 {sorted(specs)} が違う")
+        if not any(temp_spec_of(r) for r in allruns):
+            issues.append("気温補正つきで評価しようとしているが、どの走行にも定義が無い "
+                          "(policy.yaml の population.temperature_correction が空)")
+    groups = sfcfg.group_clusters(allruns)
     if len(groups) > 1:
-        issues.append(f"(config_fingerprint, estimator) が {len(groups)} グループに割れている: "
+        issues.append(f"母集団の鍵 (config_fingerprint, estimator, pcd_digest, epoch_id) が "
+                      f"{len(groups)} グループに割れている: "
                       + " / ".join(f"{sfcfg.describe_group_key(k)} × {len(v)}"
-                                   for k, v in groups.items()))
+                                   for k, v in groups))
         issues.extend("  " + line for line in sfcfg.explain_groups(allruns))
+    # **車両が使った PCD 地図が分からない走行を判定に入れない** (`pcd_digest: require`)。
+    # `ignore` のときは `annotate_runs` が全走行を "-" にするのでここは空になる。
+    unknown = unknown_pcd_runs(allruns)
+    if unknown:
+        vers = sorted({v or "(版 ID が取れない)" for _, v in unknown})
+        issues.append(
+            f"PCD 地図ダイジェストが未登録の走行が {len(unknown)} 本ある "
+            f"(版 {vers})。sf_map_digest.py --pull <版 ID> で登録するか、"
+            "policy.yaml の population.pcd_digest: ignore にすること")
     sets = {tuple(r.get("sections_used") or ()) for r in allruns}
     if len(sets) > 1:
         issues.append(f"sections_used が走行間で違う: {sorted(sets)} (V7)")
     if baseline_doc is not None and allruns:
         key = sfcfg.group_key(allruns[0])
-        if baseline_doc.get("group_key") and baseline_doc["group_key"] != key:
+        # 旧形式 (2 要素) のベースラインとは**共通する軸だけ**で比べる。
+        # そうしないと鍵を増やした瞬間に既存のベースラインが全部弾かれる。
+        if baseline_doc.get("group_key") and not sfcfg.same_group_key(
+                baseline_doc["group_key"], key):
             issues.append("baseline.json の group_key と走行の組が違う: "
                           f"{sfcfg.describe_group_key(baseline_doc['group_key'])} vs "
                           f"{sfcfg.describe_group_key(key)}")
@@ -248,12 +535,24 @@ def build_baseline(base: Sequence[dict], label: str, note: str = "") -> dict:
         "x_hat_base_latcorr": (float(np.mean([x_of(r, "x_hat_run_latcorr") for r in base]))
                                if all(x_of(r, "x_hat_run_latcorr") is not None for r in base) else None),
         "lateral_correction": lateral_spec_of(base[0]) if lateral_spec_of(base[0]) is not None else {},
+        # 気温補正つきの併記列と、その定義 (2026-10-13)。**x_hat_base は x_hat_run のまま**。
+        # **凍結時の気温で計算した値を正本にする** — 判定時に road_state.json から引き直すと、
+        # 別キャンペーン由来のベースラインで run_id が引けない。
+        "x_hat_runs_tcorr": {str(r["run_id"]): x_of(r, "x_hat_run_tcorr") for r in base},
+        "x_hat_base_tcorr": (float(np.mean([x_of(r, "x_hat_run_tcorr") for r in base]))
+                             if all(x_of(r, "x_hat_run_tcorr") is not None for r in base) else None),
+        "temperature_correction": temp_spec_of(base[0]) or {},
         "run_ids": [str(r["run_id"]) for r in base],
         "dates": dates,
         "run_dates": {str(r["run_id"]): run_date(r) for r in base},
         "estimator": base[0].get("estimator"),
         "config_fingerprint": sfcfg.fingerprint_of(base[0]),
-        "group_key": sfcfg.group_key(base[0]),
+        "group_key": sfcfg.format_group_key(sfcfg.group_key(base[0]), full=False),
+        # 鍵の後ろ 2 軸を**単独でも**凍結する。baseline.json から走行を復元するとき、
+        # `run.json` が無いので `run_meta.json` も引けず、ここからしか戻せない。
+        "pcd_digest": str(base[0].get(sfcfg.PCD_DIGEST_KEY) or sfcfg.NA),
+        "epoch_id": str(base[0].get(sfcfg.EPOCH_ID_KEY) or sfcfg.NA),
+        "map_versions": sorted({v for r in base if (v := r.get("_map_version"))}),
         "sections_used": list(base[0].get("sections_used") or []),
         "weights": base[0].get("weights"),
         "delta_ms": agg.get("delta_ms"),
@@ -393,9 +692,22 @@ ACTION_BLOCKED = "blocked"
 ACTION_ESCALATED = "escalated"
 
 
+def _epoch_reason(epoch: Optional[Mapping], reason: str) -> str:
+    """N 不足の理由に、エポックを切った事実を添える (設計書 §6.4.4 の 4)。
+
+    新しいエポックを宣言した直後は N も N_base も足りないのが当たり前で、それを
+    ただの「N 不足」と報告すると**宣言したから止まっている**ことが読み取れない。
+    """
+    if not epoch or epoch.get("id") == DEFAULT_EPOCH_ID:
+        return reason
+    return (f"epoch_rebaselining: {epoch['id']} 開始 {epoch['started']:%Y-%m-%d} "
+            f"(reason={epoch['reason']}, {epoch['declared_by']}) のため取り直し中 — {reason}")
+
+
 def group_action(ev: dict, *, min_runs: int = sfst.DEFAULT_MIN_RUNS,
                  min_days: int = 2, require_sigma_le_c_n: bool = True,
-                 max_step: Optional[float] = None) -> tuple[str, str]:
+                 max_step: Optional[float] = None,
+                 epoch: Optional[Mapping] = None) -> tuple[str, str]:
     """1 群の `action` と理由 (計画 §2.4)。
 
     **`blocked` は「差が無い」ではなく「この判定群では判定できない」。** `none` と混ぜない:
@@ -405,10 +717,12 @@ def group_action(ev: dict, *, min_runs: int = sfst.DEFAULT_MIN_RUNS,
     """
     n = int(ev.get("n") or 0)
     if n < min_runs:
-        return ACTION_BLOCKED, f"判定側 N={n} < min_runs={min_runs} (σ̂ が推定できない)"
+        return ACTION_BLOCKED, _epoch_reason(
+            epoch, f"判定側 N={n} < min_runs={min_runs} (σ̂ が推定できない)")
     if int(ev.get("n_days") or 0) < min_days:
-        return ACTION_BLOCKED, (f"判定群が {ev.get('n_days')} 日ぶんしかない "
-                                f"(min_days={min_days}。完了条件『N に別日を含む』)")
+        return ACTION_BLOCKED, _epoch_reason(
+            epoch, f"判定群が {ev.get('n_days')} 日ぶんしかない "
+                   f"(min_days={min_days}。完了条件『N に別日を含む』)")
     if require_sigma_le_c_n and not ev.get("point_ok"):
         need = ev.get("runs_needed_point")
         return ACTION_BLOCKED, (

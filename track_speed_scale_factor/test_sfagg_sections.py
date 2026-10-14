@@ -8,6 +8,8 @@
       (等速直線なら t_entry / d_arc は手計算できる)
     - boundary_eps_m と clamp_trim_m が別物であること (V5: 実装忘れの検出器)
     - 欠けの橋渡し (0.3 s まで繋ぐ) と、それを超えたら通過が分かれること
+    - **実装 #14**: 時間で塊を切る (max_block_gap_s)。インデックス差だけでは
+      publish 欠測を跨いだ偽窓ができる
     - 区間を 2 回通ったときに find_passes が 2 本返すこと (passes.csv の pass_idx)
     - 重みが走行に依らず length で決まること (設計 §走行代表値)
     - geometry_sha256 が区間の並び順にも PYTHONHASHSEED にも依らないこと
@@ -215,17 +217,37 @@ def test_gaps_and_passes() -> None:
           w.found and w.coverage < 0.95, f"coverage={w.coverage:.3f}")
 
     # publish 欠測はインデックスに穴を作らないので gap_samples では出ない。
-    # 時間領域の pose_gap_max_s で見る (設計 passes.csv の同名列)。
+    # **実装 #14 より前**はここで塊が繋がったままになり、1.1 s の欠測を跨いだ
+    # coverage 1.000 の **偽窓** ができていた (pose_gap_max_s だけが防波堤だった)。
     keep = np.ones(len(t_ns), dtype=bool)
     keep[100:110] = False
     t2_ns, xy2 = straight_run(v=10.0, x0=-30.0, x1=230.0)
+    p0 = sfsec.AggregationParams(max_block_gap_s=0.0)      # 実装 #0 の挙動
+    w_old = sfsec.extract_pass(sec, t2_ns[keep], xy2[keep], p0)
+    check("実装 #0: 欠測は contiguous では検出できない", w_old.found and w_old.contiguous)
+    check("実装 #0: 欠測を跨いだ偽窓は coverage 1.0 で、pose_gap_max_s だけが止めていた",
+          w_old.coverage > 0.99 and w_old.pose_gap_max_s > 1.0,
+          f"coverage={w_old.coverage:.3f} gap={w_old.pose_gap_max_s:.3f} s")
+
+    # 実装 #14: 時間で塊を切るので、偽窓そのものができなくなる。
     w_miss = sfsec.extract_pass(sec, t2_ns[keep], xy2[keep], p)
-    check("欠測は contiguous では検出できない", w_miss.found and w_miss.contiguous)
-    check("欠測は pose_gap_max_s で出る",
-          w_miss.pose_gap_max_s > 1.0, f"{w_miss.pose_gap_max_s:.3f} s")
+    check("実装 #14: 欠測で塊が切れ、窓の中に欠測が残らない",
+          w_miss.found and w_miss.pose_gap_max_s < 0.2,
+          f"{w_miss.pose_gap_max_s:.3f} s")
+    check("実装 #14: 跨がなくなったぶん coverage が落ちて B2 で止まる",
+          w_miss.coverage < 0.95, f"coverage={w_miss.coverage:.3f}")
+    check("実装 #14: 欠測の前後が 2 通過として出る",
+          len(sfsec.find_passes(sec, t2_ns[keep], xy2[keep], p)) == 2)
+
     w_full = sfsec.extract_pass(sec, t2_ns, xy2, p)
     check("欠測が無ければ pose_gap_max_s は 1 周期",
           abs(w_full.pose_gap_max_s - 0.1) < 1e-3, f"{w_full.pose_gap_max_s:.4f} s")
+    w_full0 = sfsec.extract_pass(sec, t2_ns, xy2, p0)
+    check("欠測が無ければ実装 #0 と窓がビット一致 (#14 は無害)",
+          all(getattr(w_full, k) == getattr(w_full0, k)
+              for k in ("found", "n_poses", "t_entry_ns", "t_exit_ns", "s_entry",
+                        "s_exit", "span_m", "coverage", "contiguous",
+                        "gap_samples_max", "pose_gap_max_s")))
 
     # 同じ区間を 2 回通る走行 -> find_passes が 2 本、extract_pass は最長 1 本
     t1, x1 = straight_run(v=10.0, x0=-30.0, x1=230.0)

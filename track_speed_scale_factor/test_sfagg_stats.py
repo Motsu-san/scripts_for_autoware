@@ -302,6 +302,32 @@ def test_phase_b() -> None:
           f"{100*sfst.c_n(2e-4, 7, 7):.4f}%")
     check("c(∞; 7) = 0.0529%", abs(100 * sfst.c_inf(2e-4, 7) - 0.0529) < 5e-5)
     check("c(∞; None) は無限", math.isinf(sfst.c_inf(2e-4, None)))
+
+    # ★★ N_base の導出 (bootstrap.n_base: auto)。
+    #     σ_eff は (1/N + 1/N_base) にしか依存しない = N と N_base は対称なので、
+    #     σ̂ と target だけでは配分が決まらない。決定原理は**総走行数の最小化**
+    #     (phase_b_execution_plan.md §3.3) で、対称性から N = N_base、
+    #     N_base = ⌈2(σ̂/target)²⌉。
+    for sig, want in ((4.40e-4, 10), (4.14e-4, 9), (4.66e-4, 11), (4.34e-4, 10)):
+        check(f"n_base_for_target({100*sig:.4f}%) = {want}",
+              sfst.n_base_for_target(sig, 2e-4) == want,
+              str(sfst.n_base_for_target(sig, 2e-4)))
+    # 総当たりで「総走行数が最小」を検算する。最適は平らなので N_base そのものは
+    # 一致しなくてよいが、**総本数は一致しなければならない**。
+    for sig in (4.40e-4, 4.14e-4, 4.66e-4, 4.34e-4, 3.0e-4, 6.0e-4):
+        nb = sfst.n_base_for_target(sig, 2e-4)
+        tot = nb + sfst.runs_needed(sig, 2e-4, nb)
+        best = min(b + sfst.runs_needed(sig, 2e-4, b)
+                   for b in range(1, 600) if sfst.runs_needed(sig, 2e-4, b))
+        check(f"総走行数が最小 (σ̂ {100*sig:.4f}%)", tot == best, f"{tot} vs {best}")
+        # c(∞) の下限を自動的に満たす = 届かない N_base を返さない。
+        check(f"c(∞) の下限を満たす (σ̂ {100*sig:.4f}%)",
+              sig < sfst.c_inf(2e-4, nb)
+              and sfst.runs_needed(sig, 2e-4, nb) is not None)
+    check("σ̂ が 0 や NaN なら None",
+          sfst.n_base_for_target(0.0, 2e-4) is None
+          and sfst.n_base_for_target(float("nan"), 2e-4) is None
+          and sfst.n_base_for_target(4e-4, 0.0) is None)
     check("f_up(6) = 1.915 (sigma_ci の hi/s と同じ)",
           abs(sfst.f_up(6) - 1.915) < 1e-3
           and abs(sfst.f_up(6) - sfst.sigma_ci(1.0, 6)[1]) < 1e-15, f"{sfst.f_up(6):.4f}")

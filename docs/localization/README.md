@@ -15,7 +15,7 @@
 | [`phase_B/`](phase_B/) | 同・**Phase B**（走行を積んで CI 上限で示す。**07-27 / 07-28 の 2 日分を処理し、目的未達で打ち切り**） | 2026-09-14 〜 2026-09-15 |
 | [`phase_C/`](phase_C/) | 同・**Phase C**（日をまたいだ $\sigma_{vehicle}$。**07-30 / 07-21 を処理し、SW のステップは可逆と確定。Phase D には進まず、07-21 NE の再調査（C-ex）を実施**） | 2026-09-15 〜 |
 | [`phase_D/`](phase_D/) | 同・**Phase D**（判定機構の実装と運用移行。**#9〜#12 実装済、V6 / V8 / V9〜V11 合格。実機への適用は未実施**） | 2026-09-17 〜 |
-| [`campaign/`](campaign/campaign_automation_plan.md) | 数カ月分の rosbag を日次で自動処理するキャンペーン（実車での自動起動を見据えた動作検証と課題出し）。**計画段階** | 2026-10-07 〜 |
+| [`campaign/`](campaign/) | 数カ月分の rosbag を日次で自動処理するキャンペーン（実車での自動起動を見据えた動作検証と課題出し）。**半年分 191 日を完走（2026-10-09）。結果評価を実施中** | 2026-10-07 〜 |
 | [`tools/`](tools/) | 解析スクリプト・PlotJuggler レイアウト | — |
 | [`figures/`](figures/) | 報告資料・検討資料で使う図 | — |
 
@@ -69,6 +69,18 @@
 
 ---
 
+## campaign/ — 数カ月分を日次で自動処理する
+
+実車で自動起動させる運用を見据えた動作検証と課題出し。**作る話と読む話の 2 本**に分かれる。
+
+| 資料 | 内容 |
+|---|---|
+| [**キャンペーン計画**](campaign/campaign_automation_plan.md) | `sf_campaign.py` の設計と実装・実データ調査・残っている課題。P1〜P5 の改修、生 bag からの Stage 1、bbox 絞り込み、$N_{base}$ の自動導出、**3 日 → 半年（191 日 / 616 走行 / 88 TiB）の実走記録**と、そこで見つけた欠陥 13 件 |
+| [**結果評価**](campaign/campaign_result_evaluation.md) | **2026-10-09。半年分の結果を読む。「タイヤ摩耗を追跡できるか」への回答。** 本物の離散ステップは **08-04 の 1 回（−0.23%）**だけで、**地図（PCD 12,193 タイル）は半年間 1 バイトも変わっていない**ことを実査で確定。NDT の劣化は段差の 1 割しか説明しない。**3 区間で「%」が揃い「絶対量」が揃わない**ことから車輪側の乗算的変化と同定。日内ドリフトの主因は経過時間（+0.009%/h）。判定の母集団バグ 1 件。残る作業とその検証条件 |
+| [**経時トレンド（生成物）**](campaign/wear_trend_20261014.md) | **2026-10-14 生成。`sf_wear_trend.py` の出力そのもの**（手で編集しない）。通過 620 件 / 測定日 52、列 `x_hat_regress_arc`・P2 合格・路面 `default`。08-04 の段差（−0.24%、識別は車輪側）、距離軸の摩耗の傾き、日内ドリフト、βT の実測と `policy.yaml` の凍結値の突合、路面で外した 11 日の内訳、図 8 枚 |
+
+---
+
 ## report/
 
 ---
@@ -91,7 +103,9 @@
 |---|---|
 | [リアルタイム SF 利用の検討](report/investigations/speed_scale_estimator_realtime_sf_feasibility.md) | 推定 SF を位置推定にリアルタイム反映する効果の検討（結論: ほぼ無い） |
 | [場所依存性の測定](report/investigations/speed_scale_estimator_place_dependency_measurement.md) | 実走 2 本による SF の場所固定性の定量化（ICC 評価） |
-| [タイヤ起因ドリフト補正方針](report/investigations/speed_scale_estimator_tire_drift_correction_policy.md) | `v_wheel` 窓合わせ修正と、日次・週次補正の要否判断 |
+| [タイヤ起因ドリフト補正方針](report/investigations/speed_scale_estimator_tire_drift_correction_policy.md) | `v_wheel` 窓合わせ修正と、日次・週次補正の要否判断。**結論は走行間 σ の実測に依存する**として §2.6 を保留していた |
+| [**摩耗追跡の成立条件**](report/investigations/wear_tracking_feasibility.md) | **2026-10-09。上の保留を閉じる。** 走行間 σ は実測 **0.050〜0.057%**（想定 0.1% の半分）で「月次補正は合理的」が成立。$\varepsilon_{map}$ は同一地図版の間は差分で消えることを実証し、代わりに**整備イベント（半年に 1 回・−0.24%）**という床が出た。公称摩耗の検出には **1,000〜1,500 km（2 か月）** |
+| [**摩耗の傾きと季節気温の交絡**](report/investigations/wear_slope_temperature_confound.md) | **2026-10-09。図② 左部が下がらない理由。** 主因は季節気温で βT ≈ **+0.1 %/10K**。これを入れると前半・後半の摩耗率は公称 −0.05 と整合し、**「段差前は摩耗ゼロ（6σ 棄却）」と「08-04 の regime 変化」は撤回**。**補正前後を並べた図あり**（§4.1）。窓長掃引で **βT は車輪側と確定**（日射・路面温度は否定）、機構は**「冷間内圧を季節で動かない温度の場所で合わせている」**で定量的に説明がつく。**判定系に気温補正を実装**（2026-10-13、`policy.yaml` の `population.temperature_correction`）。段差後に絞ると σ̂ 0.0656%→0.0528% で完了条件が ❌→✅ に変わる。`sf_102` の逆符号は 05-28 の場所固有の段差。**既存文書・ツールには未反映** |
 | [道路勾配の取り扱い](report/investigations/speed_scale_estimator_road_gradient_review.md) | 勾配が推定器に与える影響の調査と車体前後軸への射影対応 |
 | [トンネル縦方向 6 m ズレ調査](report/investigations/odaiba_tunnel_6m_longitudinal_error.md) | Step1 側で判明した DR 走行時の縦位置ズレと地図歪み仮説 |
 | [SF 要因別検証サマリ](report/investigations/sf_factors_summary.md) | 下記 4 要因の統合検証表とアルゴリズム設計方針 |

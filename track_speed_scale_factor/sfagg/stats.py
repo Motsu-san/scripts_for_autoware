@@ -632,6 +632,34 @@ def c_inf(target: float, n_base: Optional[int] = None) -> float:
     return float(target * math.sqrt(n_base)) if n_base else float("inf")
 
 
+def n_base_for_target(sigma_run_value: float, target: float) -> Optional[int]:
+    """総走行数 N + N_base を最小にする N_base = ⌈2(σ̂_run/target)²⌉。
+
+    導出:
+
+        σ_eff = σ̂·√(1/N + 1/N_base) ≤ target
+
+    σ_eff は **(1/N + 1/N_base) にしか依存しない** = N と N_base は対称なので、
+    σ̂ と target だけでは配分が決まらない。文書が実際に使った決定原理は
+    **総走行数 N + N_base の最小化** (phase_b_execution_plan.md §3.3) で、
+    対称性と凸性から最適は N = N_base。そこに代入して
+
+        σ̂·√(2/N_base) ≤ target  →  N_base ≥ 2(σ̂/target)²
+
+    `c(∞)` の下限 ⌈(σ̂/target)²⌉ は 2 倍してあるので**自動的に満たす**
+    (届かない N_base を返すことはない)。
+
+    **距離からは決められない。** σ_run ≈ k_end/(D√S) という式はあるが
+    (S = 区間数、D = 代表区間長)、k_end が地図固有で 3.79〜6.42 cm の 3 倍幅、
+    窓くじで同じ長さでも σ_run が 3.5 倍振れ、交通項の床は D で落ちない。
+    実測した σ̂ を入れること。
+    """
+    if (not np.isfinite(sigma_run_value) or sigma_run_value <= 0
+            or not np.isfinite(target) or target <= 0):
+        return None
+    return int(math.ceil(2.0 * (sigma_run_value / target) ** 2))
+
+
 def runs_needed_ci(sigma_run_value: float, target: float,
                    n_base: Optional[int] = None, *,
                    df_extra: int = 0, ci_level: float = DEFAULT_CI_LEVEL,

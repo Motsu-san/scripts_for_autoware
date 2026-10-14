@@ -685,7 +685,8 @@ def test_groups(tmp: Path) -> None:
     check("fingerprint_of は config ブロックからも復元する",
           sfcfg.fingerprint_of({"config": fp1.as_dict()}) == fp1.digest)
     check("材料が無い run.json は (unknown) グループ",
-          all(k == "(unknown)@(unknown)" for k in sfcfg.group_runs([{"run_id": "x"}])),
+          all(k == sfcfg.GroupKey("(unknown)", "(unknown)", sfcfg.NA, sfcfg.NA)
+              for k in sfcfg.group_runs([{"run_id": "x"}])),
           str(list(sfcfg.group_runs([{"run_id": "x"}]))))
 
     # **estimator もグループ分けの鍵に入る**（`config.group_key` の注記）。
@@ -701,9 +702,21 @@ def test_groups(tmp: Path) -> None:
     check("**estimator が違えば別グループ**",
           len(sfcfg.group_runs([e, f])) == 2 and sfcfg.mixed_config([e, f]),
           str(list(sfcfg.group_runs([e, f]))))
-    check("鍵は (digest, estimator) の組",
-          sfcfg.split_group_key(sfcfg.group_key(e)) ==
-          (e["config_fingerprint"], "arc"))
+    # 2026-10-14 に鍵は 4 要素になった（地図ダイジェストと測定エポック）。
+    # **注入が無ければ後ろ 2 要素は NA** で、分かれ方は 2 要素時代と一致する。
+    k = sfcfg.group_key(e)
+    check("鍵は (digest, estimator, pcd_digest, epoch_id) の組",
+          (k.fingerprint, k.estimator) == (e["config_fingerprint"], "arc")
+          and (k.pcd_digest, k.epoch_id) == (sfcfg.NA, sfcfg.NA), str(tuple(k)))
+    check("旧形式 (2 要素) の文字列も読める",
+          sfcfg.as_group_key(f"{e['config_fingerprint']}@arc") == k
+          and sfcfg.same_group_key(f"{e['config_fingerprint']}@arc", k))
+    check("知らない軸は比較しない（旧ベースラインを弾かない）",
+          sfcfg.same_group_key(f"{e['config_fingerprint']}@arc",
+                               sfcfg.GroupKey(e["config_fingerprint"], "arc", "abc", "E2")))
+    check("両方が値を持つ軸で食い違えば別群",
+          not sfcfg.same_group_key(sfcfg.GroupKey("d", "arc", "abc", "E1"),
+                                   sfcfg.GroupKey("d", "arc", "abc", "E2")))
     lines = sfcfg.explain_groups([e, f])
     check("推定量だけで割れたときは estimator を名指しする",
           any("estimator" in x for x in lines), str(lines))

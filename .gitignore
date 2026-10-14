@@ -229,3 +229,6 @@ track_speed_scale_factor/results/analysis/delta_id/
 track_speed_scale_factor/results/campaigns/
 track_speed_scale_factor/results/weather/
 track_speed_scale_factor/.pytest_cache/
+
+# キャンペーン作業ディレクトリの退避 (ディレクトリのみ。*.bak-* のファイルは追跡する)
+track_speed_scale_factor/results/_backup/*.bak-*/

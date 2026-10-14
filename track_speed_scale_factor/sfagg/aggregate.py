@@ -539,6 +539,16 @@ def check_delta_against_config(tbl: PassTable,
     拾うが、**`--no-meta` や meta.json を伴わずに `passes.csv` を運んだ場合は warn に
     落ちる**ので、データ自身を正とするこの検査が要る。
     """
+    # **1 区間も通っていない走行には、確かめる材料が無い。**
+    # `delta_ms_applied` は `found=True` の行にしか入らないので、通過ゼロの走行は
+    # 「δ 無し」と読まれ、δ を設定した構成と必ず食い違う。そういう走行は x̂ に
+    # 1 g も寄与しない (Stage 2 が P2 で落とす) ので、ここで止める理由が無い。
+    # 双方向のルートでは逆方向の走行が必ずこれに当たるため、止めると
+    # **群ごとの集計そのものが動かなくなる** (2026-10-08 の実走で踏んだ)。
+    # 「構成に δ を足したが再抽出していない」走行は通過を持つので、従来どおり捕まる。
+    if not any(r.found for r in tbl):
+        return
+
     applied = delta_ms_in_passes(tbl)
     want = None if params.delta_ms is None else float(params.delta_ms)
     if applied is None and want is None:

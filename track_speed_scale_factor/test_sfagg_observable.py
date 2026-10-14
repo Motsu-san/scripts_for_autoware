@@ -229,7 +229,11 @@ def test_regress_estimator() -> None:
 
     # (b) pose が足りない窓では推定しない (nan を出す。found は落とさない)
     sparse = straight_signals(sf=sf, pose_hz=0.4)          # 19.9 s に 8 本
-    o = one(sec, sparse)
+    # 0.4 Hz は実装 #14 の `max_block_gap_s` (0.5 s) より粗いので、そのままだと
+    # pose 1 本ごとに塊が切れて窓が立たない。ここで見たいのは回帰の min_poses
+    # ガードであって塊の切り方ではないので、この fixture に限り時間分割を切る
+    # (実 pose は 10 Hz。0.5 s は 5 周期ぶんで、実データが掛かることはない)。
+    o = one(sec, sparse, sfsec.AggregationParams(max_block_gap_s=0.0))
     check("窓内 pose が min_poses (10) 未満なら回帰は nan",
           o["regress_n_poses"] == 0 and math.isnan(o["x_hat_regress_arc"]),
           f"n_poses={o['n_poses']} regress_n_poses={o['regress_n_poses']}")

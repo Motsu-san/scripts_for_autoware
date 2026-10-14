@@ -105,6 +105,22 @@ DEFAULT_MAX_POSE_GAP_S = 0.5
 DEFAULT_MAX_VEL_GAP_S = 0.2
 DEFAULT_MAX_IMU_GAP_S = 0.2
 
+# 1 通過の塊の中に許す **時間** の空き [s] (実装 #14)。
+#
+# `max_gap_samples` は pose 配列の **インデックス差**しか見ないので、
+# 「publish されなかった (= 配列に行が無い)」欠測を跨いでも塊が切れない。
+# 分割 bag を飛び飛びに結合した走行では、**2 回の通過がインデックス上は隣り合い、
+# 1 本の塊に化ける** —— 入口が 1 回目・出口が 2 回目の偽窓ができ、
+# coverage は 1.0 近くになる。`max_pose_gap_s` が P2 で弾くので誤った x̂ が
+# 台帳に載ることは無いが、**本物の通過が偽窓に置き換わって消える**
+# (`sfagg.campaign.session_requests` の注記。bbox で分割を間引くと常態化する)。
+#
+# 値は `DEFAULT_MAX_POSE_GAP_S` と同じにしてある。塊の中に P2 が許さない欠測を
+# 入れない、という対応関係にしておくと「塊が切れたのに P2 で落ちる」も
+# 「塊が繋がったのに P2 で落ちる」も起きない。10 Hz なので 5 周期ぶん。
+# 0 以下にすると無効 (実装 #0 の挙動に戻る)。
+DEFAULT_MAX_BLOCK_GAP_S = 0.5
+
 
 @dataclass(frozen=True)
 class AggregationParams:
@@ -127,6 +143,9 @@ class AggregationParams:
     max_lat_offset_m: float = DEFAULT_AGGREGATION["max_lat_offset_m"]
     weights: str = DEFAULT_AGGREGATION["weights"]
     max_gap_samples: int = DEFAULT_MAX_GAP_SAMPLES
+    # 実装 #14: 塊の中に許す時間の空き [s]。`max_gap_samples` と対で、こちらが
+    # 「配列に行が無い」欠測を見る。**窓の切り方を変えるので WINDOW_KEYS (= fatal)**。
+    max_block_gap_s: float = DEFAULT_MAX_BLOCK_GAP_S
     max_pose_gap_s: float = DEFAULT_MAX_POSE_GAP_S
     max_vel_gap_s: float = DEFAULT_MAX_VEL_GAP_S
     max_imu_gap_s: float = DEFAULT_MAX_IMU_GAP_S
@@ -195,6 +214,7 @@ class AggregationParams:
 # `as_meta()` が「既定から動いたときだけ」出すキー (設計の凍結ブロックに無いもの)。
 _EXTRA_KEY_DEFAULTS: dict = {
     "max_gap_samples": DEFAULT_MAX_GAP_SAMPLES,
+    "max_block_gap_s": DEFAULT_MAX_BLOCK_GAP_S,
     "max_pose_gap_s": DEFAULT_MAX_POSE_GAP_S,
     "max_vel_gap_s": DEFAULT_MAX_VEL_GAP_S,
     "max_imu_gap_s": DEFAULT_MAX_IMU_GAP_S,
@@ -207,7 +227,7 @@ _EXTRA_KEY_DEFAULTS: dict = {
 # `AggregationParams.delta_model` の取りうる値。先頭が既定。
 DELTA_MODELS: tuple[str, ...] = ("regress_slope", "endpoint")
 
-# `AggregationParams` の 18 キーを 2 群に分ける。**意味が違う**ので、Stage 1 の記録と
+# `AggregationParams` の 19 キーを 2 群に分ける。**意味が違う**ので、Stage 1 の記録と
 # 食い違ったときの重さも違う (実装 #7 の `sfagg.config` がこの分割で fatal / warn を決める)。
 # `max_lat_offset_m` (B8b) は長くどちらにも入っておらず、`sfagg.config` の突合で
 # 「窓の定義の差 = fatal」に落ちていた。Stage 1 は `path_gates` の結果を meta.json に
@@ -224,6 +244,8 @@ DELTA_MODELS: tuple[str, ...] = ("regress_slope", "endpoint")
 WINDOW_KEYS: tuple[str, ...] = (
     "observable", "boundary", "lateral_gate_m", "max_dheading_deg",
     "boundary_eps_m", "clamp_trim_m", "max_gap_samples", "weights",
+    # 実装 #14: 塊の切り方を変える = 窓が変わる。
+    "max_block_gap_s",
     # Phase A: δ は x̂ の値そのものを動かすので窓側 (食い違ったら再抽出)。
     "delta_ms",
     # Phase C-ex: δ の当て方も観測量の値を動かす (同上)。
@@ -688,17 +710,30 @@ def _not_found(sec: Section, reason: str, s_along, lat_signed, dh) -> PassWindow
                       s_along=s_along, lat_signed=lat_signed, dheading=dh)
 
 
-def gated_blocks(gate: np.ndarray, max_gap_samples: int = DEFAULT_MAX_GAP_SAMPLES
-                 ) -> list[np.ndarray]:
+def gated_blocks(gate: np.ndarray, max_gap_samples: int = DEFAULT_MAX_GAP_SAMPLES,
+                 t_ns: Optional[np.ndarray] = None,
+                 max_block_gap_s: float = DEFAULT_MAX_BLOCK_GAP_S) -> list[np.ndarray]:
     """ゲートを通った index を、`max_gap_samples` 以下の欠けは繋いで塊に分ける。
 
     塊は時刻昇順で返る。実装 #0 は最長の 1 塊だけを使っていたが、
     passes.csv が `pass_idx` を持つ以上、複数通過を返せる形にしておく。
+
+    **実装 #14**: `t_ns` を渡すと、インデックスが隣り合っていても **時間が
+    `max_block_gap_s` を超えて空いていれば塊を切る**。インデックス差だけでは
+    「publish されなかった pose」(= 配列に行が無い欠測) を跨げてしまい、
+    飛び飛びに結合した分割 bag で 2 通過が 1 本の偽窓に化ける
+    (`DEFAULT_MAX_BLOCK_GAP_S` の注記)。`t_ns` を渡さなければ実装 #0 と同じ。
     """
     idx = np.where(np.asarray(gate))[0]
     if len(idx) == 0:
         return []
     cut = np.where(np.diff(idx) > max_gap_samples)[0] + 1
+    if t_ns is not None and max_block_gap_s and max_block_gap_s > 0:
+        t = np.asarray(t_ns, dtype=np.int64)[idx]
+        # `>` にしてある。ちょうど `max_block_gap_s` の空きは P2 の
+        # `max_pose_gap_s` 側も `<=` で通すので、両者の境界を揃える。
+        gap = np.where(np.diff(t) > int(round(max_block_gap_s * 1e9)))[0] + 1
+        cut = np.union1d(cut, gap).astype(np.int64)
     return [b for b in np.split(idx, cut) if len(b)]
 
 
@@ -724,7 +759,8 @@ def find_passes(sec: Section, t_ns: np.ndarray, xy: np.ndarray,
         return [_not_found(sec, "too_few_poses", s_along, lat_signed, dh)]
 
     gate = (np.abs(lat_signed) <= params.lateral_gate_m) & (dh <= params.max_dheading_rad)
-    blocks = [g for g in gated_blocks(gate, params.max_gap_samples) if len(g) >= min_block]
+    blocks = [g for g in gated_blocks(gate, params.max_gap_samples, t_ns,
+                                      params.max_block_gap_s) if len(g) >= min_block]
     if not blocks:
         return [_not_found(sec, "no_gated_pose", s_along, lat_signed, dh)]
 
@@ -762,7 +798,7 @@ def extract_pass(sec: Section, t_ns: np.ndarray, xy: np.ndarray,
     gate = (np.abs(lat_signed) <= params.lateral_gate_m) & (dh <= params.max_dheading_rad)
     if int(gate.sum()) < min_block:
         return _not_found(sec, "no_gated_pose", s_along, lat_signed, dh)
-    blocks = gated_blocks(gate, params.max_gap_samples)
+    blocks = gated_blocks(gate, params.max_gap_samples, t_ns, params.max_block_gap_s)
     g = max(blocks, key=len)
     if len(g) < min_block:
         return _not_found(sec, "pass_too_short", s_along, lat_signed, dh)

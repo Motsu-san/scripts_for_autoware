@@ -93,6 +93,15 @@ NDT_RECON_TOPICS: dict[str, str] = {
     "ndt_initial": "/localization/pose_estimator/initial_pose_with_covariance",
 }
 
+# **記録用**のトピック。観測量には使わず、走行の付帯情報として残すだけ
+# (設計書 §3.10 宿題 #1 / #4)。`DEFAULT_TOPICS` に入れないのは `NDT_RECON_TOPICS` と
+# 同じ理由 —— 入れると `topic_map` / `topic_presence` (WARN 材料) が既存の走行と変わる。
+# **`FATAL_KEYS` にも入れない。** 観測量ではないので digest を動かしてはいけない。
+RECORD_TOPICS: dict[str, str] = {
+    "odometer": "/j6/can/status/t2_status",
+    "vehicle_twist": "/sensing/vehicle_velocity_converter/twist_with_covariance",
+}
+
 # トピックキー -> 期待するメッセージ型。実型が違えば読まずに警告する
 # (remap 名の変化や別トピックの取り違えを黙って通さないため)。
 EXPECTED_TYPES: dict[str, tuple[str, ...]] = {
@@ -110,6 +119,8 @@ EXPECTED_TYPES: dict[str, tuple[str, ...]] = {
         "autoware_internal_debug_msgs/msg/Int32Stamped",
         "tier4_debug_msgs/msg/Int32Stamped",
     ),
+    "odometer": ("j6_interface_msgs/msg/T2Status",),
+    "vehicle_twist": ("geometry_msgs/msg/TwistWithCovarianceStamped",),
 }
 
 
@@ -259,6 +270,30 @@ DECODERS: dict[str, _Decoder] = {
         dtype=object,
     ),
 }
+DECODERS["j6_interface_msgs/msg/T2Status"] = _Decoder(
+    # **std_msgs/Header ではない。** `builtin_interfaces/Time stamp` だけで frame_id が無い
+    # ので `_stamp_header` 側。本体は boolean (1) + padding (3) + float32 x 3。
+    # `total_distance` は **km・0.1 km 分解能・1 Hz**（摩耗追従の x 軸）。
+    names=("total_distance",),
+    align=1,
+    has_frame_id=False,
+    from_cdr=lambda b, o: (struct.unpack_from("<f", b, o + 4)[0],),
+    from_msg=lambda m: (m.total_distance,),
+)
+
+DECODERS["geometry_msgs/msg/TwistWithCovarianceStamped"] = _Decoder(
+    # Header の後ろは Twist (linear 3 + angular 3 の double) → covariance 36。
+    # `velocity_status` との比が **適用中の SF**（Phase D §7.4、実測 1.000380）。
+    names=("vx", "vy", "vz", "wx", "wy", "wz"),
+    align=8,
+    has_frame_id=True,
+    from_cdr=lambda b, o: struct.unpack_from("<6d", b, o),
+    from_msg=lambda m: (
+        m.twist.twist.linear.x, m.twist.twist.linear.y, m.twist.twist.linear.z,
+        m.twist.twist.angular.x, m.twist.twist.angular.y, m.twist.twist.angular.z,
+    ),
+)
+
 # tier4_debug_msgs は autoware_internal_debug_msgs と同一レイアウト (旧 bag 用)。
 DECODERS["tier4_debug_msgs/msg/Int32Stamped"] = DECODERS[
     "autoware_internal_debug_msgs/msg/Int32Stamped"
@@ -928,6 +963,50 @@ class RunBag:
             meta=meta,
             warnings=warnings,
         )
+
+    def read_record(self, topic_map: Optional[dict[str, str]] = None,
+                    *, v_min: float = 1.0) -> dict:
+        """**記録用**の付帯情報を読む（設計書 §3.10 宿題 #1 / #4）。
+
+            odometer_km_start / _end / _delta   車両オドメーター（摩耗追従の x 軸）
+            applied_global_sf                    適用中の SF = twist ÷ velocity_status
+
+        **観測量ではない。** `RunData` にも `topic_map` にも入れないので、
+        既存の `config_fingerprint` は 1 つも動かない。
+
+        適用 SF は **stamp が完全一致した組だけ**で取る（補間しない）。停止中は
+        0/0 になるので `v_min` 以上の組に絞る。実測では `vehicle_velocity_converter`
+        が定数倍しているだけなので比はばらつかない（sd = 0 が正常）。
+        """
+        tm = dict(topic_map or RECORD_TOPICS)
+        available = self.topics()
+        out: dict = {}
+        info = available.get(tm.get("odometer", ""))
+        if info is not None and info.msg_type in EXPECTED_TYPES["odometer"]:
+            ch = self.read(tm["odometer"], key="odometer")
+            if ch:
+                km = ch["total_distance"]
+                out.update(odometer_km_start=float(km[0]), odometer_km_end=float(km[-1]),
+                           odometer_km_delta=float(km[-1] - km[0]),
+                           odometer_n=int(km.size))
+        vi = available.get(tm.get("vehicle_twist", ""))
+        wi = available.get(DEFAULT_TOPICS["velocity"])
+        if (vi is not None and vi.msg_type in EXPECTED_TYPES["vehicle_twist"]
+                and wi is not None):
+            tw = self.read(tm["vehicle_twist"], key="vehicle_twist")
+            vel = self.read(DEFAULT_TOPICS["velocity"], key="velocity")
+            if tw and vel:
+                common, i_tw, i_vel = np.intersect1d(
+                    tw.t_ns, vel.t_ns, assume_unique=False, return_indices=True)
+                num = tw["vx"][i_tw]
+                den = vel["longitudinal_velocity"][i_vel]
+                keep = np.abs(den) >= v_min
+                if int(keep.sum()):
+                    r = num[keep] / den[keep]
+                    out.update(applied_global_sf=float(np.mean(r)),
+                               applied_global_sf_sd=float(np.std(r)),
+                               applied_global_sf_n=int(keep.sum()))
+        return out
 
     def _reconstruct_ndt(self, channels: dict, topic_map: dict, meta: dict,
                          warnings: list[str]) -> None:

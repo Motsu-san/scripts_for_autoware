@@ -58,16 +58,36 @@ from typing import Optional, Sequence
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sfagg import aggregate as sfagg2  # noqa: E402
 from sfagg import config as sfcfg  # noqa: E402
+from sfagg import runmeta as sfrm  # noqa: E402
 from sfagg import sections as sfsec  # noqa: E402
 from sfagg import stats as sfst  # noqa: E402
 
 # 母集団づくりと判定統計は sfagg.decide に置いてある (Phase D Step 0 で移設。計画 §2.2)。
 # ここは CLI と表示だけ。**同じ σ̂ を sf_decide.py (#9) も使う。**
 from sfagg.decide import (  # noqa: E402
-    JST, apply_road_state, band_check, build_baseline, day_groups, evaluate, expand,
-    lateral_spec_of, load_baseline, load_runs, mark, pct, population_issues, run_date,
-    split_accept, x_of,
+    JST, PCD_DIGEST_MODES, annotate_runs, apply_road_state, apply_temp_correction, band_check,
+    build_baseline, day_groups, evaluate, expand, lateral_spec_of, load_baseline, load_runs,
+    mark, normalize_epochs, normalize_temp_spec,
+    pct, population_issues, run_date, split_accept, temp_spec_of, x_of,
 )
+
+
+def _policy_keys(path) -> tuple[list, str]:
+    """`policy.yaml` から母集団の鍵の材料を読む。`--policy` 無しなら既定。
+
+    **ベースラインは判定と同じ条件で凍結しないといけない**ので、正本は policy 側。
+    ここが `sf_decide.py` の `load_policy()` と同じ値を見ていることが前提
+    (食い違えば `population_issues` が exit 2 で止める)。
+    """
+    if not path:
+        return [], "require"
+    import yaml  # noqa: PLC0415
+
+    doc = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    mode = str((doc.get("population") or {}).get("pcd_digest", "require"))
+    if mode not in PCD_DIGEST_MODES:
+        raise SystemExit(f"エラー: population.pcd_digest は {PCD_DIGEST_MODES} のどれか: {mode!r}")
+    return normalize_epochs(doc.get("epochs")), mode
 
 
 
@@ -177,9 +197,17 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--write-baseline", type=Path, default=None,
                     help="--baseline-runs からベースライン json を書いて終わる")
     ap.add_argument("--label", default="", help="ベースライン / レポートのラベル (sw / ne など)")
+    ap.add_argument("--policy", type=Path, default=None,
+                    help="policy.yaml。**--write-baseline のときは渡すこと** —— epochs: と "
+                         "population.pcd_digest を読んで母集団の鍵をベースラインに凍結する。"
+                         "渡さないと pcd_digest / epoch_id が '-' (比較しない) で固まる")
     ap.add_argument("--note", default="", help="baseline.json の note")
     ap.add_argument("--target", type=float, default=2e-4, help="σ_eff の目標 (相対量。既定 0.02%%)")
     ap.add_argument("--ci", type=float, default=sfst.DEFAULT_CI_LEVEL, help="σ̂ の CI 水準 (既定 0.90)")
+    ap.add_argument("--keep-baseline-runs", action="store_true",
+                    help="ベースラインに使った走行を判定群に残す。既定は外す "
+                         "(Phase B 実行計画 §7-2: 同じ走行を両側に使うと Δ が縮み "
+                         "df を二重に数える)")
     ap.add_argument("--min-runs", type=int, default=sfst.DEFAULT_MIN_RUNS,
                     help="判定側 N の最小 (既定 3。未満なら値は出すが判定しない)")
     ap.add_argument("--f-level", type=float, default=sfst.DEFAULT_F_LEVEL, help="等分散検定の水準 (既定 0.95)")
@@ -194,12 +222,31 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--lat-corrected", action="store_true",
                     help="評価列を x_hat_run_latcorr (横位置補正つきの併記列、Phase C-ex §9-2) にする。"
                          "ベースラインも同じ列で読み、補正定義の一致を要求する")
+    ap.add_argument("--temp-beta-per-k", type=float, default=None,
+                    help="気温補正の係数 βT [1/K]。渡すと評価列を x_hat_run_tcorr にする "
+                         "(例: 9.0e-5 = +0.090 %%/10K)。**--road-state が要る** "
+                         "(気温は road_state.json にしか無い)")
+    ap.add_argument("--temp-ref-c", type=float, default=0.0,
+                    help="気温補正の基準温度 [℃]（既定 0）。Δ も σ̂ も基準の取り方に依らない "
+                         "(全走行に同じ倍率が掛かるだけ) ので、効くのは絶対値の表示だけ")
     return ap
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     a = build_parser().parse_args(argv)
-    column = "x_hat_run_latcorr" if a.lat_corrected else "x_hat_run"
+    if a.lat_corrected and a.temp_beta_per_k is not None:
+        print("エラー: --lat-corrected と --temp-beta-per-k は同時に渡せない "
+              "(評価列は 1 本。両方を当てた列は作っていない)", file=sys.stderr)
+        return 2
+    temp_spec = normalize_temp_spec(
+        None if a.temp_beta_per_k is None
+        else {"beta_t_per_k": a.temp_beta_per_k, "t_ref_c": a.temp_ref_c,
+              "source": "sf_sigma_run.py --temp-beta-per-k"})
+    if temp_spec is not None and a.road_state is None:
+        print("エラー: --temp-beta-per-k には --road-state が要る (気温の出どころ)", file=sys.stderr)
+        return 2
+    column = ("x_hat_run_latcorr" if a.lat_corrected
+              else "x_hat_run_tcorr" if temp_spec is not None else "x_hat_run")
     if a.baseline is None and not a.baseline_runs:
         print("エラー: --baseline か --baseline-runs のどちらかが要る", file=sys.stderr)
         return 2
@@ -216,8 +263,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"エラー: {a.baseline} に x_hat_runs_latcorr が無い (2026-09-16 より前のベースライン)。"
                   "--write-baseline で作り直すこと", file=sys.stderr)
             return 2
+        tc_base = baseline_doc.get("x_hat_runs_tcorr")
+        if column == "x_hat_run_tcorr" and not tc_base:
+            print(f"エラー: {a.baseline} に x_hat_runs_tcorr が無い (2026-10-13 より前のベースライン)。"
+                  "--write-baseline で作り直すこと", file=sys.stderr)
+            return 2
         base_runs = [{"run_id": rid, "x_hat_run": x, "p2_verdict": True,
                       "x_hat_run_latcorr": (lat_base or {}).get(rid),
+                      "x_hat_run_tcorr": (tc_base or {}).get(rid),
+                      "temperature_correction": baseline_doc.get("temperature_correction"),
                       "lateral_correction": baseline_doc.get("lateral_correction"),
                       "estimator": baseline_doc.get("estimator"),
                       "config_fingerprint": baseline_doc.get("config_fingerprint"),
@@ -228,7 +282,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                      for rid, x in baseline_doc["x_hat_runs"].items()]
         base_rej: list = []
     else:
-        base_runs, base_rej = split_accept(load_runs(expand(a.baseline_runs)), column)
+        # **採否は主列で決める。** `x_hat_run_tcorr` は run.json に無く、この後 `apply_temp_correction`
+        # が注入する列なので `split_accept` には渡せない。
+        base_runs, base_rej = split_accept(load_runs(expand(a.baseline_runs)),
+                                           "x_hat_run" if column == "x_hat_run_tcorr" else column)
         if base_rej:
             for rid, why in base_rej:
                 print(f"! ベースライン候補 {rid} を除外: {why}", file=sys.stderr)
@@ -237,6 +294,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
 
     if a.write_baseline is not None:
+        # **凍結時の気温で `x_hat_runs_tcorr` を作る。** `--road-state` が無ければ主列と同値に
+        # 縮退させる (スキーマを分岐させない。判定時に補正を使おうとすれば population_issues が
+        # 「作り直すこと」と言う)。
+        road_b = json.loads(a.road_state.read_text(encoding="utf-8")) if a.road_state else None
+        base_runs, miss_b = apply_temp_correction(base_runs, road_b, temp_spec)
+        if temp_spec is not None and miss_b:
+            print(f"エラー: ベースライン群の {len(miss_b)} 本に気温が無い: {miss_b}", file=sys.stderr)
+            return 2
+        # **母集団の鍵の後ろ 2 軸を、凍結する前に差す。** これを忘れると
+        # `pcd_digest` / `epoch_id` が `"-"`（＝どの軸でも比較しない）で固まり、
+        # **古いベースラインを新エポックの走行に使う事故**を構造的に防げなくなる
+        # (設計書 §6.4.4)。注入の材料は policy.yaml にしか無いので `--policy` 任せ。
+        epochs, pcd_mode = _policy_keys(a.policy)
+        annotate_runs(base_runs, epochs=epochs, pcd_mode=pcd_mode,
+                      vehicle_meta=sfrm.load_for_runs(expand(a.baseline_runs or [])))
         issues = population_issues(base_runs, [], None, column)
         if issues:
             print("エラー: ベースライン群が同じ母集団でない:\n  " + "\n  ".join(issues), file=sys.stderr)
@@ -252,7 +324,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                   "  → sections.yaml の meta.qc.regress_gap_band に写す (外側に丸める)")
         return 0
 
-    cur_runs, cur_rej = split_accept(load_runs(expand(a.runs)), column) if a.runs else ([], [])
+    cur_runs, cur_rej = (split_accept(load_runs(expand(a.runs)),
+                                      "x_hat_run" if column == "x_hat_run_tcorr" else column)
+                         if a.runs else ([], []))
+
+    # **ベースラインに使った走行は判定群から外す** (Phase B 実行計画 §7-2)。
+    # 同じ走行を両側に使うと Δ が縮み、プールの df = N_base + N − 2 を二重に
+    # 数え、F = s_cur²/s_base² が 1 に寄る。`sf_decide.py` と同じ規則にして
+    # おかないと、σ̂ と Δ が違う母集団の値になってレポートが噛み合わない。
+    if not a.keep_baseline_runs and base_runs and cur_runs:
+        base_ids = {r["run_id"] for r in base_runs}
+        dup = [r for r in cur_runs if r.get("run_id") in base_ids]
+        if dup:
+            cur_runs = [r for r in cur_runs if r.get("run_id") not in base_ids]
+            cur_rej.extend((str(r.get("run_id")),
+                             "ベースラインに使った走行なので判定群から外す "
+                             "(Phase B 実行計画 §7-2)") for r in dup)
+            print(f"! ベースラインと重なる {len(dup)} 本を判定群から外した: "
+                  f"{sorted(r.get('run_id') for r in dup)}", file=sys.stderr)
     road = None
     if a.road_state is not None:
         road = json.loads(a.road_state.read_text(encoding="utf-8"))
@@ -264,6 +353,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if wet_base:
             print(f"エラー: ベースライン群に路面ルールで外れる走行がある: {wet_base}", file=sys.stderr)
             return 2
+    if column == "x_hat_run_tcorr":
+        # **判定群にだけ当てる。** ベースラインは凍結時の `x_hat_runs_tcorr` が正本
+        # (別キャンペーン由来だと road_state に run_id が無い)。
+        cur_runs, miss_t = apply_temp_correction(cur_runs, road, temp_spec)
+        if miss_t:
+            cur_runs = [r for r in cur_runs if str(r.get("run_id")) not in set(miss_t)]
+            cur_rej.extend({"run_id": rid, "reason": "--road-state に気温 (temp_c) が無いので "
+                                                     "気温補正が当てられない"} for rid in miss_t)
+            print(f"! 気温が無い {len(miss_t)} 本を判定群から外した: {miss_t}", file=sys.stderr)
     issues = population_issues(base_runs, cur_runs, baseline_doc, column)
     if issues:
         print("エラー: 同じ母集団として足せない走行がある (Phase B 計画書 §0「変わらないもの」):\n  "
@@ -299,13 +397,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         out = {"tool": "sf_sigma_run.py", "label": label,
                "x_column": column,
                "lateral_correction": (lateral_spec_of(base_runs[0]) if column == "x_hat_run_latcorr" else None),
+               "temperature_correction": (temp_spec_of(base_runs[0]) if column == "x_hat_run_tcorr" else None),
                "generated_at": datetime.now(tz=JST).isoformat(timespec="seconds"),
                "baseline": (a.baseline and str(a.baseline)) or None,
                "baseline_run_ids": [str(r["run_id"]) for r in base_runs],
                "run_ids": [str(r["run_id"]) for r in cur_runs],
                "rejected": [{"run_id": rid, "reason": why} for rid, why in cur_rej],
                "road_state": (str(a.road_state) if a.road_state else None), "wet_policy": (a.wet_policy if a.road_state else None),
-               "group_key": sfcfg.group_key(base_runs[0]),
+               "group_key": sfcfg.format_group_key(sfcfg.group_key(base_runs[0]), full=False),
                "evaluation": ev, "days": days, "regress_gap_band": band, "regress_gap_check": bands}
         a.json.write_text(json.dumps(sfagg2._jsonable(out), ensure_ascii=False, indent=2) + "\n",
                           encoding="utf-8")

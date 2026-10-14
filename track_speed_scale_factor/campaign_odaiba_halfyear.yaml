@@ -1,0 +1,124 @@
+# 半年分の検証（2026-04-01〜10-08）。2026-10-08 作成。
+#
+#   python3 sf_campaign.py --config campaign_odaiba_halfyear.yaml --dry-run
+#   python3 sf_campaign.py --config campaign_odaiba_halfyear.yaml
+#   python3 sf_campaign.py --config campaign_odaiba_halfyear.yaml --status
+#
+# 実データの実測（log-file 7,768 件を実検索、2026-10-08）:
+#   走行日 63 / 190 日（平日のみ・土日ゼロ）/ 走行 878 / 非圧縮 88.0 TiB
+#   地図版 10 種。同一版が続く最長の窓は 19 走行日（約 5 週間）
+#   車両は 2026-08-24 → 08-25 で重なり 0 日で切り替わる
+schema_version: 1
+name: odaiba_halfyear_j6_15
+
+# Mobility Observer の URL をそのまま貼る。project_id / vehicle_ids（2 つ）/
+# webauto_environment_ids / date_from / date_to がここから埋まる。
+url: https://console.mob.tier4.jp/projects/x2_dev/rosbag?from_ts=1774969200&to_ts=1791414451&query=project_id%3A%28x2_dev%29+vehicle_id%3A%28e14508f0-5cc8-410c-886b-23aea4a8d5d8%2C383ab402-f954-453c-bab7-3879184d1c0d%29+environment_id%3A%28ce963c1f-1ee9-4357-b0b6-00b6b6ae5984%29
+
+# 手元にある唯一の LL2。対応するのは 2026-07-14〜08-04 の版だが、
+# watch.map_version: ignore で全期間を 1 母集団として回すので、
+# **他の版で走った走行にもこの地図の区間を当てる**ことになる（下の注記）。
+map_file: ~/autoware_map/odaiba_shinagawa_copied_from_xx1/2231-20260708102310245150/lanelet2_map.osm
+
+bootstrap:
+  # 区間と δ を決める日を**名指し**する。決まった日は
+  # sections/section_days.json に凍結され、ベースラインから外される。
+  #
+  # 2026-04-28 を選んだ理由（実測、2026-10-08）:
+  #   - 14 走行あり、群が g1 10 / g2 4 に分かれて両方 min_group_runs=2 を満たす
+  #     （04-06 は 4 走行しかなく、g2 が 1 本で群にならない）
+  #   - **渋滞が無い**: sf_044 を通った 10 走行すべて v_min 6.27〜9.55 m/s
+  #     （04-07 は 1.96 / 4.76 / 4.29 m/s で B2 に当たった）
+  #   - 候補は log-file search だけで分かる**走行の所要時間**で絞った
+  #     （04-28 は中央値 7.5 分 / 5.7〜9.6 分でばらつき最小）
+  section_days: [2026-04-28]
+
+  # ★ N_base は**実測 σ̂ から決める**。σ_eff = σ̂·√(1/N + 1/N_base) は
+  #   (1/N + 1/N_base) にしか依存しない = N と N_base は対称なので、σ̂ と目標値
+  #   だけでは配分が決まらない。決定原理は**総走行数 N + N_base の最小化**
+  #   （Phase B 実行計画 §3.3）で、対称性から N = N_base、
+  #
+  #       N_base = ⌈2 (σ̂_run / target)²⌉         （`stats.n_base_for_target`）
+  #
+  #   σ̂ は**日内**の残差 σ_w を使う。判定群を複数日から引くと日間変動と摩耗
+  #   ドリフトが乗り、実測で日内の 3.3 倍になる（半年ぶんで g1 0.1389% /
+  #   g2 0.1497% 対 日内 0.0414% / 0.0466%）。決めたいのは走行間の再現性。
+  #
+  #   半年データでの期待値: **g1 9 / g2 11**（総 18 / 22 本 = 2.1 / 1.8 km）。
+  #
+  #   **距離（区間長）からは決められない。** σ_run ≈ k_end/(D√S) という式は
+  #   あるが（S = 区間数、D = 代表区間長）、k_end が地図固有で 3.79〜6.42 cm の
+  #   3 倍幅、窓くじで同じ長さでも σ_run が 3.5 倍振れ、交通項の床は D で
+  #   落ちない。実測でも sf_101（80 m）が sf_044（120 m）より良い。
+  n_base: auto
+  n_base_max: 30
+  baseline_min_days: 2
+  criteria:
+    min_clearance: 53.0
+    min_length: 53.0
+    min_deg_clearance: 50.0
+    min_radius: 500.0
+    max_grade: 0.005
+    min_speed_limit: 40.0
+    sample_step: 5.0
+    grade_window: 20.0
+    curv_span: 10.0
+  # 群は書かない -> 通過表から自動で決める（g1 / g2 …）
+  min_group_runs: 2
+
+  # ★ Stage B のロールアップ。**rate にしないと g1 の区間が 0 本になる。**
+  #
+  # 既定の and は「1 走行でも落ちる区間は採らない」。実測では最良候補 sf_044 の
+  # 合格が 07-14 で 8/8（採用）、04-06+07 で 7/10、04-28 で 7/10 ——
+  # 1 走行あたりの合格率が 0.7〜0.9 なので **10 走行全部が揃う確率は 2 割前後**で、
+  # 日を選び直しても避けられない（04-28 は渋滞ゼロだったが、車線取り
+  # lat_off 2.37 / 1.77 m とヨーで 3 走行が落ちた）。
+  #
+  # rate は走行 1 本あたりの期待測定長 E(S) = P(全区間を通せる) x ΣL を最大化する。
+  # 04-28 の実測: and 0 区間 0 m -> rate g1 195 m [sf_044, sf_102] / g2 80 m [sf_101]。
+  #
+  # 代償: 落ちる走行はその区間を通せなかった走行なので、残る走行は
+  # 「素直に走った側」に寄る。04-28 では渋滞走行が 1 本も無かったので
+  # 交通の偏りは入っていないが、**日次では sigma_run doc §13 の交通依存指標で
+  # 確認すること**。
+  rollup: rate
+  # 採用率 QC。初日比 30 pt 落ちるか、30% 未満が 2 日続いたら section_yield_drop。
+  #
+  # **rollup: rate では絶対値 0.5 は高すぎる。** rate が採る区間集合は
+  # 「走行 1 本あたりの期待測定長が最大」になるもので、04-28 の実測では
+  # P2 を通る走行が 6/10 = 60%。ここに 50% の床を置くと、走行 5 本の日で
+  # **2 日連続の誤検知が 10%** 起きる（p=0.6 の二項分布）。0.3 なら 0.8%。
+  # 実際 04-14 で「g1 1/5 が 2 日続いている」と誤検知した。
+  section_yield_min: 0.3
+  section_yield_drop_pt: 0.3
+
+watch:
+  on_change: record
+  # ★ 全期間を 1 母集団として回すので、地図版が違っても落とさない。
+  #   drop のままだと初日の版に凍結され、以降ほぼ全日が skip される
+  #   （同一版の最長窓が 19 走行日しかないため）。
+  #   代償: PCD が実際に変わっていれば x̂ の系統差が摩耗と区別できない。
+  #   → 2026-10-09 に 3 版（0331 / 0803 / 0915）を実査した結果、**この期間の PCD は
+  #     12,193 タイルすべて CRC まで同一**で、代償は発生しなかった（結果評価 §B）。
+  #     ただし次回も成り立つとは限らないので、この注意は残す。
+  #   日ごとの area_map_version_id は logs/<day>/day_meta.json に残る。
+  map_version: ignore
+
+# 実測: 16 並列で 1.65 GiB/s。bbox が効けば全期間で 1.5 時間、
+# 効かない初日だけ全量走査になる。21 並列まで上限は見えていない。
+download_parallel: 16
+
+min_free_gb: 60
+# 半年ぶんの bag は保持しない。passes.csv / trace.csv.gz（約 3.4 GB）は残るので
+# 後から再集計できる。
+keep_bags: false
+
+weather_station: a0371
+estimator: regress_arc
+
+# δ は区間決定の前に、上の 2 走行日から実測する。2 日目以降は測らない。
+# 車両交代（08-25）では delta_stale が出るが、自動では測り直さない
+# （測り直すと fingerprint が割れて母集団が切れるため）。
+delta_ms: measure
+
+policy_template: policy_odaiba_shinagawa.yaml

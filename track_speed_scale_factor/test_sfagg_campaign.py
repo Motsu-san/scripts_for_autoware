@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import pathlib
 import shutil
 import subprocess
 import sys
@@ -102,6 +103,25 @@ def test_config(tmp: Path) -> None:
         except (camp.CampaignError, ValueError):
             check(f"不正な設定を弾く ({why})", True)
 
+    # ★ `n_base: auto` —— 実測 σ̂ から N_base を決める (`stats.n_base_for_target`)。
+    #   固定値 7 は「手元に 7 本あった」から決めた値で、ロードマップ §5.3 自身が
+    #   出発点の 6 を「根拠のある最適値として決めたものではない」と書いている。
+    auto = camp.CampaignConfig.load(write_config(
+        tmp, bootstrap={"section_days": 1, "n_base": "auto",
+                        "baseline_min_days": 2}))
+    check("n_base: auto を読む", auto.bootstrap.n_base == "auto",
+          repr(auto.bootstrap.n_base))
+    check("auto の上限は既定 30", auto.bootstrap.n_base_max == 30,
+          str(auto.bootstrap.n_base_max))
+    auto2 = camp.CampaignConfig.load(write_config(
+        tmp, bootstrap={"section_days": 1, "n_base": "AUTO", "n_base_max": 12}))
+    check("大文字でも auto", auto2.bootstrap.n_base == "auto")
+    check("n_base_max を上書きできる", auto2.bootstrap.n_base_max == 12)
+    fixed = camp.CampaignConfig.load(write_config(
+        tmp, bootstrap={"section_days": 1, "n_base": 9}))
+    check("整数指定は従来どおり", fixed.bootstrap.n_base == 9,
+          repr(fixed.bootstrap.n_base))
+
 
 def test_parse_console_url() -> None:
     """★ Console の URL から検索条件を取る。**複数 vehicle_id を落とさないこと。**"""
@@ -163,6 +183,34 @@ def test_sessions() -> None:
                                  "uncompressed_file_size": 1}])
     check("時刻の読めない名前は単独の走行", len(odd) == 1 and odd[0].start is None)
 
+    # ★★ 拡張子は **重なる**。実データ (2026-04-01〜10-08、log-file 7,768 件) では
+    #     **4〜7 月の 2,076 件 (27%) が `.db3.zst`** で、以降が `.mcap`。
+    #     1 回しか剥がさないと `..._9.db3` が残って split_index が None になり、
+    #     `session_requests()` が「分割番号が分からない走行」として**全分割を
+    #     1 要求にまとめる** -> 80 GiB 上限でその走行が丸ごと落ちる。
+    #     2026-10-08 に 04-06 の実データで踏んだ (7 分割 123 GiB を 1 要求にした)。
+    for name, want in ((f"{V}_2026-04-06-11-10-35_p0900_9.db3.zst", 9),
+                       (f"{V}_2026-04-06-11-10-35_p0900_10.db3.zst", 10),
+                       (f"{V}_2026-07-30-16-06-37_p0900_7.mcap", 7),
+                       (f"{V}_2026-07-30-16-06-37_p0900_0.db3", 0)):
+        check(f"split_index: ...{name[-18:]} -> {want}",
+              camp.split_index(name) == want, str(camp.split_index(name)))
+    check("分割番号が無ければ None (勝手に 0 にしない)",
+          camp.split_index("weird.mcap") is None)
+
+    zst = [{"id": f"z{i}", "name": f"{V}_2026-04-06-11-10-35_p0900_{i}.db3.zst",
+            "uncompressed_file_size": int(19.0 * 2 ** 30)} for i in range(7)]
+    sess = camp.group_log_files(zst)
+    check(".db3.zst でも走行にまとまる",
+          len(sess) == 1 and sess[0].indices == tuple(range(7)), str(sess[0].indices))
+    reqs = camp.session_requests(sess[0], None, max_bytes=camp.DEFAULT_MAX_REQUEST_BYTES)
+    sz = {e["id"]: e["uncompressed_file_size"] for e in sess[0].entries}
+    big = [q for q in reqs if sum(sz[i] for i in q) > 80 * 2 ** 30]
+    check(".db3.zst の走行もサイズで切れる (80 GiB を超える要求を作らない)",
+          len(reqs) == 2 and not big,
+          f"{len(reqs)} 要求 / " + ", ".join(
+              f"{sum(sz[i] for i in q) / 2 ** 30:.0f} GiB" for q in reqs))
+
 
 def test_session_requests() -> None:
     """★ 走行の中だけで、サイズを基準に切る。"""
@@ -196,13 +244,42 @@ def test_session_requests() -> None:
           all(t <= camp.DEFAULT_MAX_REQUEST_BYTES for t in tot),
           str([f"{t/2**30:.1f} GiB" for t in tot]))
     check("分割を取りこぼさない", sum(len(r) for r in reqs) == 9)
-    check("max_bytes=None なら 1 要求",
+    check("max_bytes=None でもサイズでは切らない (9 本 = 1 要求)",
           len(camp.session_requests(big, None, max_bytes=None)) == 1)
-    # **本数では切らない**: 小さいファイルなら 9 本でも 1 要求に入る。
+    # サイズ側が緩いときは本数で切る。小さいファイルなら 9 本は 1 要求のまま。
     small = camp.group_log_files([lf(V, "2026-08-02-10-00-00", i, gb=1.0)
                                   for i in range(9)])[0]
-    check("小さい分割なら 9 本でも 1 要求 (本数で切っていない)",
+    check("小さい分割なら 9 本は 1 要求 (上限 10 の内側)",
           len(camp.session_requests(small, None)) == 1)
+
+    # ★★ `--log-file-ids` の本数上限 10。**`--help` に無い暗黙の制約**で、
+    #     webauto バイナリの validate タグ (`min=1,max=10`) が持っている。
+    #     2026-09-16 の `0916_114125` は 1 分割 7.1 GiB が 11 本で 78 GiB の
+    #     予算に収まってしまい、サイズ側を素通りして 0.1 s で弾かれた
+    #     (`LogFileIDs ... failed on the 'max' tag`)。
+    check("上限は 10", camp.PULL_MAX_LOG_FILE_IDS == 10,
+          str(camp.PULL_MAX_LOG_FILE_IDS))
+    tiny = camp.group_log_files([lf(V, "2026-08-05-10-00-00", i, gb=0.001)
+                                 for i in range(25)])[0]
+    got = camp.session_requests(tiny, None)
+    check("サイズが余っていても 10 本で切る",
+          [len(r) for r in got] == [10, 10, 5], str([len(r) for r in got]))
+    check("どの要求も上限を超えない",
+          all(len(r) <= camp.PULL_MAX_LOG_FILE_IDS for r in got))
+    check("分割を取りこぼさない (本数で切っても)",
+          sum(len(r) for r in got) == 25)
+    # **`max_bytes=None` でも本数では切る。** 以前はここで早期 return していて、
+    # サイズ上限を外した呼び出しが 10 本上限を素通りしていた。
+    none_b = camp.session_requests(tiny, None, max_bytes=None)
+    check("max_bytes=None でも 10 本で切る",
+          [len(r) for r in none_b] == [10, 10, 5],
+          str([len(r) for r in none_b]))
+    # 09-16 の再現: 12 分割 x 7.1 GiB を 78 GiB の予算で割る。
+    rep = camp.group_log_files([lf(V, "2026-09-16-11-41-25", i, gb=7.63)
+                                for i in range(12)])[0]
+    rr = camp.session_requests(rep, None)
+    check("09-16 の形 (12 分割 7.1 GiB) が [10, 2] に割れる",
+          [len(r) for r in rr] == [10, 2], str([len(r) for r in rr]))
 
     # 穴埋め: 飛び飛びの分割を結合すると時間ギャップができるので、小さい穴は埋める。
     holed = camp.group_log_files([lf(V, "2026-08-03-10-00-00", i)
@@ -582,6 +659,588 @@ def test_misc(tmp: Path) -> None:
     check("読めないパスでは None", camp.free_gb("/nonexistent/xyz") is None)
 
 
+def test_download_parallel(tmp: Path) -> None:
+    print("\n[14] ダウンロードの並列数と「取り終えた」の印")
+    cfg = camp.CampaignConfig.load(write_config(tmp))
+    check("既定は 8 並列", cfg.download_parallel == camp.DEFAULT_DOWNLOAD_PARALLEL
+          and cfg.download_parallel == 8, str(cfg.download_parallel))
+    cfg2 = camp.CampaignConfig.load(write_config(tmp, download_parallel=16))
+    check("yaml で上書きできる", cfg2.download_parallel == 16, str(cfg2.download_parallel))
+    cfg3 = camp.CampaignConfig.load(write_config(tmp, download_parallel=0))
+    check("0 以下は 1 に丸める (直列)", cfg3.download_parallel == 1,
+          str(cfg3.download_parallel))
+
+    # ★ 走行が取り終わった印は **run_meta.json**。mcap の有無だけで判断すると、
+    #   複数要求に割れた走行を途中で中断したときに「半分だけ落ちた走行」を済みと
+    #   誤判定して二度と取りに行かなくなる (2026-10-08 の実走で踏みかけた)。
+    import sf_campaign  # noqa: PLC0415
+
+    src = (tmp / "skip_src"); src.mkdir(parents=True, exist_ok=True)
+    half = tmp / "half" / "uuid-a"
+    half.mkdir(parents=True, exist_ok=True)
+    (half / "a.mcap").write_bytes(b"")
+    full = tmp / "full" / "uuid-a"
+    full.mkdir(parents=True, exist_ok=True)
+    (full / "a.mcap").write_bytes(b"")
+    (full.parent / "run_meta.json").write_text('{"download_ok": true}',
+                                               encoding="utf-8")
+    # ★ **存在だけでは足りない。** `_write_run_meta()` は失敗した走行にも
+    #   `download_ok: false` で書く (分割の内訳を障害解析に残すため) ので、
+    #   存在チェックだと失敗走行が永久に skip される。2026-09-16 の
+    #   `0916_114125` が 11 本の要求で弾かれ、実際にこれを踏んだ。
+    failed = tmp / "failed" / "uuid-a"
+    failed.mkdir(parents=True, exist_ok=True)
+    (failed / "a.mcap").write_bytes(b"")
+    (failed.parent / "run_meta.json").write_text('{"download_ok": false}',
+                                                 encoding="utf-8")
+
+    def done(d: Path) -> bool:
+        return (d.exists() and any(d.rglob("*.mcap"))
+                and camp.run_meta_ok(d))
+
+    check("run_meta が無い走行は済みにしない (途中で中断した走行)",
+          not done(half.parent))
+    check("mcap と run_meta がそろって初めて済み", done(full.parent))
+    check("download_ok: false の走行は済みにしない (再取得できる)",
+          not done(failed.parent))
+    check("run_meta が壊れていても落ちずに「済みでない」", not camp.run_meta_ok(tmp))
+    check("sf_campaign が run_meta の download_ok を skip の条件にしている",
+          "camp.run_meta_ok(dest)" in
+          (pathlib.Path(sf_campaign.__file__).read_text(encoding="utf-8")
+           .split("def step_download")[1].split("def ")[0]))
+
+
+def test_delta_and_groups(tmp: Path) -> None:
+    print("\n[15] δ の引き継ぎと、ベースラインに渡す走行の絞り込み")
+    cfg = camp.CampaignConfig.load(write_config(tmp, delta_ms=45.9))
+    check("delta_ms を読む", cfg.delta_ms == 45.9, str(cfg.delta_ms))
+    check("delta_model の既定は regress_slope (Phase C-ex §10)",
+          cfg.delta_model == "regress_slope", cfg.delta_model)
+
+    # ★ δ は観測量の一部で、置き場所は sections.yaml の meta.aggregation だけ。
+    #   ここに書かないと Stage 1 が一度も当てない (CLI からは渡せない)。
+    import yaml  # noqa: PLC0415
+
+    import sf_campaign  # noqa: PLC0415
+
+    sec = tmp / "sections_x.yaml"
+    sec.write_text(yaml.safe_dump(
+        {"meta": {"aggregation": {"observable": "arc_length_ratio"}},
+         "sections": [{"section_id": "sf_001"}]}, allow_unicode=True), encoding="utf-8")
+    c = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c.cfg, c.run = cfg, camp.Runner(dry_run=False, verbose=False)
+    c._write_delta_into_sections(sec)
+    got = (yaml.safe_load(sec.read_text(encoding="utf-8"))["meta"]["aggregation"])
+    check("meta.aggregation.delta_ms に書かれる", got.get("delta_ms") == 45.9, str(got))
+    check("delta_model も一緒に書かれる", got.get("delta_model") == "regress_slope")
+    check("区間は触らない",
+          yaml.safe_load(sec.read_text(encoding="utf-8"))["sections"][0]["section_id"]
+          == "sf_001")
+
+    # ★ 条件の判定と、実際に --write-baseline へ渡す並びは同じものでなければならない
+    runs = [{"run_id": "a", "day": "2026-10-01", "verdict": "乾", "p2": True},
+            {"run_id": "b", "day": "2026-10-02", "verdict": "乾", "p2": True},
+            {"run_id": "c", "day": "2026-10-02", "verdict": "雨中", "p2": True},
+            {"run_id": "d", "day": "2026-10-02", "verdict": "乾", "p2": False}]
+    use = camp.baseline_usable(runs)
+    check("雨中と P2 棄却をベースラインから外す",
+          [r["run_id"] for r in use] == ["a", "b"], str([r["run_id"] for r in use]))
+    # ★ 路面が引けない走行を "乾" に丸めない。気象の取得に失敗した日
+    #   (weather_missing) の走行が黙ってベースラインに入ると、降雨の効果
+    #   (実測で x̂ に +0.09% = σ̂ の 2.4 倍) がそのまま基準に乗る。
+    unknown = [{"run_id": "x", "day": "2026-10-03", "p2": True},            # verdict 無し
+               {"run_id": "y", "day": "2026-10-03", "verdict": "不明", "p2": True},
+               {"run_id": "z", "day": "2026-10-03", "verdict": "乾", "p2": True}]
+    got = [r["run_id"] for r in camp.baseline_usable(unknown)]
+    check("路面が分からない走行はベースラインに入れない", got == ["z"], str(got))
+    ok, why = camp.baseline_ready(runs, 2, 2)
+    check("凍結条件は資格フィルタの本数で判定する", ok and "2 / 2 本" in why, why)
+
+    # ★★ **資格 (`baseline_usable`) と選抜 (`baseline_select`) は別物。**
+    #     以前は資格を満たす走行を全部 `--write-baseline` に渡していたので、
+    #     半年キャンペーンで g1 184 本 / g2 236 本がベースラインに入った
+    #     (2026-10-09 の実走)。ベースライン走行は判定群から外す規約なので
+    #     判定群が空になり、c(N) も N_base に引きずられて 1.9 倍緩む。
+    many = [{"run_id": f"r{i:02d}", "day": f"2026-04-{1 + i // 3:02d}",
+             "verdict": "乾", "p2": True} for i in range(30)]
+    sel = camp.baseline_select(many, 7, 2)
+    check("n_base 本ちょうどに切る", len(sel) == 7, str(len(sel)))
+    check("時系列で先頭から採る",
+          [r["run_id"] for r in sel] == [f"r{i:02d}" for i in range(7)],
+          str([r["run_id"] for r in sel]))
+    check("選抜は資格フィルタの部分集合",
+          set(r["run_id"] for r in sel)
+          <= set(r["run_id"] for r in camp.baseline_usable(many)))
+    # 資格を満たさない走行は選抜にも入らない (順序が変わっても)。
+    mixed = ([{"run_id": "wet", "day": "2026-03-31", "verdict": "雨中", "p2": True}]
+             + many)
+    check("雨中は先頭でも入らない",
+          "wet" not in [r["run_id"] for r in camp.baseline_select(mixed, 7, 2)])
+
+    # `min_days` に届かないときは **別日の走行だけ**足す (同日の余りは足さない)。
+    one_day = [{"run_id": f"a{i}", "day": "2026-04-01", "verdict": "乾", "p2": True}
+               for i in range(6)]
+    one_day += [{"run_id": "b0", "day": "2026-04-02", "verdict": "乾", "p2": True},
+                {"run_id": "b1", "day": "2026-04-02", "verdict": "乾", "p2": True}]
+    got = camp.baseline_select(one_day, 3, 2)
+    check("別日が足りなければ別日の走行だけ足す",
+          [r["run_id"] for r in got] == ["a0", "a1", "a2", "b0"],
+          str([r["run_id"] for r in got]))
+    check("候補が n_base に満たなければあるだけ返す",
+          len(camp.baseline_select(one_day[:2], 7, 2)) == 2)
+
+    # ★ run_id は MMDD_HHMMSS で**年を持たない**。`sorted(glob)` のファイル名順に
+    #   頼ると年をまたいだとき時系列にならないので、並べ替えは `(day, run_id)`。
+    xyear = [{"run_id": "0105_100000", "day": "2027-01-05", "verdict": "乾", "p2": True},
+             {"run_id": "1215_100000", "day": "2026-12-15", "verdict": "乾", "p2": True}]
+    check("年をまたいでも day で時系列になる",
+          [r["run_id"] for r in camp.baseline_select(xyear, 2, 2)]
+          == ["1215_100000", "0105_100000"])
+
+    # ★★ 判定群は **state から組み立てる**。glob (`runs/<g>/*.run.json`) は実行時に
+    #     存在する走行を全部拾うので、日次ループ中は「その日まで」で正しいが、
+    #     **あとから全日を `--redo` すると全日が同じ母集団を見る** (181 日ぶんの
+    #     σ̂ が同じ値になる)。
+    cfg_rj = camp.CampaignConfig.load(write_config(tmp))
+    c2 = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c2.cfg = cfg_rj
+    c2.state = camp.CampaignState.load(cfg_rj.state_path)
+    rd = cfg_rj.runs_dir / "ne"
+    for day, rids in (("2026-10-01", ["1001_100000", "1001_110000"]),
+                      ("2026-10-02", ["1002_100000"]),
+                      ("2026-10-03", ["1003_100000"])):
+        outs = [str(rd / f"{r}.run.json") for r in rids]
+        # 群に属さない出力 (別群・passes.csv) が混ざっても拾わないこと。
+        outs += [str(cfg_rj.runs_dir / "sw" / f"{rids[0]}.run.json"),
+                 str(rd / f"{rids[0]}.passes.csv")]
+        # `.run.json` を出すのは **aggregate** 段 (`extract` は .passes.csv)。
+        c2.state.record(day, "aggregate", camp.OK, outputs=outs)
+        c2.state.record(day, "extract", camp.OK,
+                        outputs=[str(rd / f"{r}.passes.csv") for r in rids])
+    got = c2._run_jsons("ne", ["2026-10-01", "2026-10-02"])
+    check("その日までの run.json だけを集める", len(got) == 3, str(len(got)))
+    check("別の群の run.json を拾わない", all("/ne/" in g for g in got))
+    check("passes.csv を拾わない", all(g.endswith(".run.json") for g in got))
+    check("翌日の走行を拾わない", not any("1003_" in g for g in got))
+    one = c2._run_jsons("ne", ["2026-10-02"])
+    check("当日だけの呼び出しはその日の走行だけ",
+          [Path(g).name for g in one] == ["1002_100000.run.json"], str(one))
+    # state が全日ぶん埋まった状態 (= `--redo` 相当) でも、日ごとに本数が違う。
+    sizes = [len(c2._run_jsons("ne", [d for d in cfg_rj.days if d <= day]))
+             for day in ("2026-10-01", "2026-10-02", "2026-10-03")]
+    check("--redo でも累積が日ごとに違う (glob なら全部同じになる)",
+          sizes == [2, 3, 4], str(sizes))
+
+    # ★★ `step_aggregate` は **その日の passes.csv だけ**を見る。以前は
+    #     `runs/<g>/*.glob("*.passes.csv")` でディレクトリ全体を見ていたので、
+    #     `--redo <day>` で `_forced` が立つとキャンペーン全体を再集計し、
+    #     **その全部をその日の出力として state に記録**していた。
+    #     上の `_run_jsons()` がそれを読むため、その日の母集団が全期間に化ける
+    #     (2026-10-09 に 09-16 で踏んだ。1,230 件が 1 日に付いた)。
+    c3 = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c3.cfg = cfg_rj
+    c3.run = camp.Runner(dry_run=True, verbose=False)
+    c3.state = camp.CampaignState.load(cfg_rj.state_path)
+    c3.issues = camp.IssueLog(cfg_rj.workspace / "issues_agg.jsonl", dry_run=True)
+    c3.forced = {("2026-10-02", "aggregate")}      # --redo 2026-10-02 相当
+    c3.slow_step_s = 0.0
+    c3.no_bbox = False
+    c3.stop_on_fail = False
+    c3.groups = {"ne": ["sf_101"]}
+    rd.mkdir(parents=True, exist_ok=True)
+    for day, rids in (("2026-10-01", ["1001_100000", "1001_110000"]),
+                      ("2026-10-02", ["1002_100000"])):
+        outs = []
+        for r in rids:
+            (rd / f"{r}.passes.csv").write_text("run_id,found\n", encoding="utf-8")
+            outs.append(str(rd / f"{r}.passes.csv"))
+        c3.state.record(day, "extract", camp.OK, outputs=outs)
+    c3.step_aggregate("2026-10-02")
+    planned = [a for a in c3.run.planned if "sf_aggregate_run.py" in " ".join(a)]
+    passed = [x for a in planned for x in a if x.endswith(".passes.csv")]
+    check("--redo でもその日の passes.csv だけを再集計する",
+          [Path(x).name for x in passed] == ["1002_100000.passes.csv"], str(passed))
+    check("前日の走行を巻き込まない",
+          not any("1001_" in x for x in passed), str(passed))
+
+    # ★★ `step_decide` も **その日までの走行だけ**を渡す。policy の `runs:` は
+    #     glob なので、渡さないと `sf_decide.py` が実行時に存在する走行を全部拾う。
+    #     ⑤b で `sigma` 段だけ塞いだ取りこぼしで、実測では **191 日すべてが
+    #     N=181/229・Δ 同値**になっていた (結果評価 §H、2026-10-09)。
+    c4 = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c4.cfg = cfg_rj
+    c4.run = camp.Runner(dry_run=True, verbose=False)
+    c4.state = c2.state                       # 10-01..10-03 の aggregate 出力が入っている
+    c4.issues = camp.IssueLog(cfg_rj.workspace / "issues_dec.jsonl", dry_run=True)
+    c4.forced = set()
+    c4.slow_step_s = 0.0
+    c4.no_bbox = False
+    c4.stop_on_fail = False
+    c4.groups = {"ne": ["sf_101"], "sw": ["sf_044"]}
+    c4.step_decide("2026-10-02")
+    dec = [a for a in c4.run.planned if "sf_decide.py" in " ".join(a)][-1]
+    pairs = [dec[i + 1] for i, x in enumerate(dec) if x == "--runs"]
+    ne = [v.split("=", 1)[1] for v in pairs if v.startswith("ne=")]
+    check("decide に --runs が渡る", bool(pairs), str(dec))
+    check("その日までの走行だけを渡す",
+          sorted(Path(x).name for x in ne)
+          == ["1001_100000.run.json", "1001_110000.run.json", "1002_100000.run.json"],
+          str(ne))
+    check("翌日 (10-03) の走行を渡さない", not any("1003_" in x for x in ne), str(ne))
+    check("policy の glob をそのまま渡していない",
+          not any(v.endswith("*.run.json") for v in pairs), str(pairs))
+    # 初日 (まだ aggregate が 1 件も無い) は **群ごとに空を明示**する。
+    # 省くと `sf_decide.py` が policy の glob に戻り、未来の走行まで拾う。
+    c5 = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c5.cfg = cfg_rj
+    c5.run = camp.Runner(dry_run=True, verbose=False)
+    c5.state = camp.CampaignState.load(cfg_rj.workspace / "state_empty.json")
+    c5.issues = camp.IssueLog(cfg_rj.workspace / "issues_dec0.jsonl", dry_run=True)
+    c5.forced = set()
+    c5.slow_step_s = 0.0
+    c5.no_bbox = False
+    c5.stop_on_fail = False
+    c5.groups = {"ne": ["sf_101"], "sw": ["sf_044"]}
+    c5.step_decide(cfg_rj.days[0])
+    dec0 = [a for a in c5.run.planned if "sf_decide.py" in " ".join(a)][-1]
+    pairs0 = [dec0[i + 1] for i, x in enumerate(dec0) if x == "--runs"]
+    check("走行が無い群は空を明示する (policy の glob に戻さない)",
+          sorted(pairs0) == ["ne=", "sw="], str(pairs0))
+    c4.run.planned.clear()
+    c4.step_decide("2026-10-03")
+    dec3 = [a for a in c4.run.planned if "sf_decide.py" in " ".join(a)][-1]
+    ne3 = [v.split("=", 1)[1] for v in
+           (dec3[i + 1] for i, x in enumerate(dec3) if x == "--runs")
+           if v.startswith("ne=")]
+    check("日が進むと母集団が増える (glob なら同じになる)",
+          len(ne3) == 4, f"{len(ne)} -> {len(ne3)}")
+
+    # ★★ 実行時に走行が 1 本も無い日は **judge せずに skip** する。
+    #     `blocked` (= この判定群では判定できない) ですらなく、材料が無いだけ。
+    #     台帳とレポートに中身の無い行を積まないため。
+    class _Rec:
+        def __init__(self, rc=0):
+            self.rc, self.argv, self.dry_run, self.planned = rc, [], False, []
+
+        def run(self, argv, log_path=None, cwd=None, timeout_s=None):
+            self.planned.append([str(a) for a in argv])
+            return camp.CommandResult([str(a) for a in argv], self.rc, "", "", 0.0, None)
+
+    c6 = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c6.cfg = cfg_rj
+    c6.run = _Rec(rc=0)
+    c6.state = camp.CampaignState.load(cfg_rj.workspace / "state_empty2.json")
+    c6.issues = camp.IssueLog(cfg_rj.workspace / "issues_dec6.jsonl", dry_run=True)
+    c6.forced = set()
+    c6.slow_step_s = 0.0
+    c6.no_bbox = False
+    c6.stop_on_fail = False
+    c6.groups = {"ne": ["sf_101"], "sw": ["sf_044"]}
+    (cfg_rj.baseline_dir).mkdir(parents=True, exist_ok=True)
+    (cfg_rj.baseline_dir / "ne.json").write_text("{}", encoding="utf-8")
+    c6.cfg.policy_path.parent.mkdir(parents=True, exist_ok=True)
+    c6.cfg.policy_path.write_text("groups: {}\n", encoding="utf-8")
+    c6.step_decide(cfg_rj.days[0])
+    check("走行 0 本の日は判定を呼ばない",
+          not c6.run.planned and c6.state.step(cfg_rj.days[0], "decide").get("status")
+          == camp.SKIPPED, str(c6.run.planned))
+    # ★★ skip は **古い出力を消す**。残すと下流が前回の値を現在値として読む
+    #     (2026-10-09: 母集団バグを直して再集計したのに、skip した 5 日だけ
+    #     バグ時代の Δ が残った)。
+    stale = cfg_rj.reports_dir / f"decide_{cfg_rj.days[0]}.json"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text('{"古い": "判定"}', encoding="utf-8")
+    c6.state = camp.CampaignState.load(cfg_rj.workspace / "state_empty3.json")
+    c6.step_decide(cfg_rj.days[0])
+    check("skip したら古い decide_<day>.json を消す", not stale.exists(), str(stale))
+
+    # ★★ `sf_decide.py` の exit 1 は **両義的**。`proposed` と Python の未捕捉例外が
+    #     同じ 1 になる。落ちたのを「提案が出た」と読むと台帳にも嘘が残るので、
+    #     **出力 json が書かれたか**で見分ける (2026-10-09 に実際に踏んだ)。
+    c7 = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c7.cfg = cfg_rj
+    c7.run = _Rec(rc=1)                      # proposed のふりをして何も書かない
+    c7.state = c2.state
+    c7.issues = camp.IssueLog(cfg_rj.workspace / "issues_dec7.jsonl", dry_run=True)
+    c7.forced = set()
+    c7.slow_step_s = 0.0
+    c7.no_bbox = False
+    c7.stop_on_fail = False
+    c7.groups = {"ne": ["sf_101"]}
+    dec_json = cfg_rj.reports_dir / "decide_2026-10-02.json"
+    dec_json.parent.mkdir(parents=True, exist_ok=True)
+    if dec_json.exists():
+        dec_json.unlink()
+    ok = c7.step_decide("2026-10-02")
+    check("json を書かずに exit 1 なら失敗として扱う（proposed にしない）",
+          ok is False
+          and c7.state.step("2026-10-02", "decide").get("status") == camp.FAILED,
+          str(c7.state.step("2026-10-02", "decide")))
+
+    # ★ 通過パターンで群が割れること (群の自動決定の材料)
+    pr = tmp / "probe.csv"
+    pr.write_text("run_id,section_id,found\n"
+                  "r1,sf_101,True\nr1,sf_044,False\n"
+                  "r2,sf_101,False\nr2,sf_044,True\n", encoding="utf-8")
+    by = camp.runs_by_group(pr, {"ne": ["sf_101"], "sw": ["sf_044"]})
+    check("通過した区間で走行が群に分かれる",
+          by == {"ne": ["r1"], "sw": ["r2"]}, str(by))
+
+
+
+def test_delta_phase(tmp: Path) -> None:
+    print("\n[16] δ の実測フェーズ (計画書 P7 の解除)")
+    import json  # noqa: PLC0415
+
+    import yaml  # noqa: PLC0415
+
+    import sf_campaign  # noqa: PLC0415
+
+    # --- campaign.yaml の delta_ms は 3 状態 ---------------------------------
+    check("数値なら凍結 (従来どおり。既存 yaml は壊れない)",
+          (lambda c: c.delta_ms == 45.9 and c.measure_delta is False)(
+              camp.CampaignConfig.load(write_config(tmp, delta_ms=45.9))))
+    check("'measure' なら実測",
+          (lambda c: c.delta_ms is None and c.measure_delta is True)(
+              camp.CampaignConfig.load(write_config(tmp, delta_ms="measure"))))
+    check("未指定も実測 (δ は測ってから書く、が設計の約束)",
+          camp.CampaignConfig.load(write_config(tmp)).measure_delta is True)
+    try:
+        camp._delta_ms_of("46ms")
+        bad = False
+    except camp.CampaignError:
+        bad = True
+    check("数値でも 'measure' でもなければ例外", bad)
+
+    # --- SETUP_PHASES の順序と --redo ---------------------------------------
+    check("delta は sections より前 (δ は Stage B の出力にしか書けない)",
+          camp.SETUP_PHASES.index("delta") < camp.SETUP_PHASES.index("sections"))
+    check("--redo delta が立ち上げ段として通る",
+          camp.parse_redo("delta") == ("-", "delta"), str(camp.parse_redo("delta")))
+    check("--redo DAY:STEP は従来どおり",
+          camp.parse_redo("2026-10-01:extract") == ("2026-10-01", "extract"))
+
+    # --- 実測値が凍結値に優先し、sections.yaml に書かれる --------------------
+    cfg = camp.CampaignConfig.load(write_config(tmp, delta_ms=45.9))
+    c = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c.cfg, c.run = cfg, camp.Runner(dry_run=False, verbose=False)
+    cfg.sections_dir.mkdir(parents=True, exist_ok=True)
+    check("delta.json が無ければ凍結値を使う",
+          c.delta_for_sections()[0] == 45.9, str(c.delta_for_sections()))
+    (cfg.sections_dir / "delta.json").write_text(
+        json.dumps({"delta_ms": 37.8, "n_runs": 19, "sd_ms": 11.1, "se_ms": 2.6}),
+        encoding="utf-8")
+    check("実測があれば実測が勝つ",
+          c.delta_for_sections()[0] == 37.8, str(c.delta_for_sections()))
+
+    sec = tmp / "sections_delta.yaml"
+    sec.write_text(yaml.safe_dump(
+        {"meta": {"aggregation": {"observable": "arc_length_ratio", "delta_ms": 45.9}},
+         "sections": [{"section_id": "sf_001"}]}, allow_unicode=True), encoding="utf-8")
+    c._write_delta_into_sections(sec)
+    doc = yaml.safe_load(sec.read_text(encoding="utf-8"))
+    check("既に δ が書かれていても、測り直した値で差し替える",
+          doc["meta"]["aggregation"]["delta_ms"] == 37.8,
+          str(doc["meta"]["aggregation"]["delta_ms"]))
+    check("delta_model も一緒に書かれる",
+          doc["meta"]["aggregation"]["delta_model"] == "regress_slope")
+    check("区間は触らない", doc["sections"] == [{"section_id": "sf_001"}])
+
+    # --- δ 用の issue kind は登録済み (未知だと例外になる設計) ---------------
+    for kind in ("delta_measure_fail", "delta_stale", "delta_remeasured"):
+        check(f"{kind} が ISSUE_KINDS にある", kind in camp.ISSUE_KINDS)
+
+    # --- 車両が変わっても自動では測り直さない (材料を出すだけ) ---------------
+    log = camp.IssueLog(tmp / "issues_delta.jsonl")
+    c.issues = log
+    (cfg.sections_dir / "delta.json").write_text(
+        json.dumps({"delta_ms": 37.8, "n_runs": 19, "vehicle_ids": ["veh-1"]}),
+        encoding="utf-8")
+    c._check_delta_stale("2026-10-02", {"vehicle_id": ["veh-1"]})
+    check("同じ車両なら何も出さない", log.histogram().get("delta_stale", 0) == 0)
+    c._check_delta_stale("2026-10-02", {"vehicle_id": ["veh-1", "veh-2"]})
+    check("車両が増えたら delta_stale を 1 件出す",
+          log.histogram().get("delta_stale", 0) == 1, str(log.histogram()))
+    check("自動では測り直さない (delta.json は据え置き)",
+          json.loads((cfg.sections_dir / "delta.json").read_text())["delta_ms"] == 37.8)
+
+
+
+def test_sections_bbox(tmp: Path) -> None:
+    print("\n[17] 区間 bbox (ダウンロードの絞り込み)")
+    import yaml  # noqa: PLC0415
+
+    import sf_campaign  # noqa: PLC0415
+
+    d = tmp / "bbox"
+    d.mkdir(parents=True, exist_ok=True)
+
+    def w(name, doc):
+        f = d / name
+        f.write_text(yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+        return f
+
+    # Stage A が出す形。geo_bbox は [left, bottom, right, top] = lon/lat
+    f1 = w("sections_g1.yaml", {"sections": [
+        {"section_id": "sf_044", "geo_bbox": [139.77, 35.62, 139.772, 35.621]}]})
+    b = camp.sections_bbox(f1, margin_deg=0.0)
+    check("geo_bbox を読む (left, bottom, right, top の順)",
+          b == (139.77, 35.62, 139.772, 35.621), str(b))
+    b = camp.sections_bbox(f1, margin_deg=0.001)
+    check("余白が 4 辺に付く",
+          abs(b[0] - 139.769) < 1e-9 and abs(b[3] - 35.622) < 1e-9, str(b))
+
+    # 旧い書式 (lat_lon の点列) も読めること
+    f2 = w("sections_g2.yaml", {"sections": [
+        {"section_id": "sf_101", "lat_lon": [[35.60, 139.80], [35.61, 139.81]]}]})
+    b2 = camp.sections_bbox(f2, margin_deg=0.0)
+    check("旧 lat_lon の点列も読む (後方互換)",
+          b2 == (139.80, 35.60, 139.81, 35.61), str(b2))
+
+    # 緯度経度が無い yaml は None (= 1 日分すべてを取る)
+    f3 = w("sections_g3.yaml", {"sections": [
+        {"section_id": "sf_001", "polyline": [[89283.0, 42774.0, 3.6]]}]})
+    check("polyline だけの yaml は None (絞らない)", camp.sections_bbox(f3) is None)
+    check("ファイルが無ければ None", camp.sections_bbox(d / "nope.yaml") is None)
+
+    # ★ 群ごとに箱を持つ。1 つ目だけ返すと他の群の走行が全部落ちる
+    cfg = camp.CampaignConfig.load(write_config(tmp))
+    c = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c.cfg, c.run, c.no_bbox = cfg, camp.Runner(dry_run=True, verbose=False), False
+    c.groups = {"g1": [], "g2": [], "g3": []}
+    cfg.sections_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("sections_g1.yaml", "sections_g2.yaml", "sections_g3.yaml"):
+        (cfg.sections_dir / name).write_text((d / name).read_text(encoding="utf-8"),
+                                             encoding="utf-8")
+    boxes = c._bboxes()
+    check("群ごとに箱を返す (緯度経度のある群だけ)", len(boxes) == 2, str(boxes))
+    check("離れた群を 1 つの箱に合併しない",
+          not any(b[0] <= 139.775 <= b[2] for b in boxes), str(boxes))
+    c.no_bbox = True
+    check("--no-bbox なら絞らない", c._hit_ids("2026-10-01") is None)
+    c.no_bbox, c.groups = False, {}
+    check("区間が無ければ絞らない", c._hit_ids("2026-10-01") is None)
+
+    check("section_yield_drop が ISSUE_KINDS にある",
+          "section_yield_drop" in camp.ISSUE_KINDS)
+    check("section_days の既定は 1", camp.Bootstrap().section_days == 1)
+    check("採用率 QC の既定",
+          camp.Bootstrap().section_yield_min == 0.5
+          and camp.Bootstrap().section_yield_drop_pt == 0.2)
+
+
+
+def test_map_version_policy(tmp: Path) -> None:
+    print("\n[18] 地図版の扱い (watch.map_version)")
+    check("既定は drop (従来の挙動)", camp.Watch().map_version == "drop")
+    w = camp.Watch.from_doc({"map_version": "ignore"})
+    check("ignore を読む", w.map_version == "ignore")
+    try:
+        camp.Watch.from_doc({"map_version": "skip"})
+        bad = False
+    except camp.CampaignError:
+        bad = True
+    check("drop / ignore 以外は例外", bad)
+
+    # ★ drop のままだと、初日の版に固定されて以降がほぼ全部落ちる。
+    #   実データでは同じ environment の中で 3〜4 週間ごとに版が変わるので、
+    #   数カ月を 1 本で回すなら ignore が要る。
+    entries = [lf("veh-1", "2026-10-01-10-00-00", 0, area_map_version_id="A"),
+               lf("veh-1", "2026-10-01-10-00-00", 1, area_map_version_id="B")]
+    keep, drop = camp.filter_by_map_version(entries, "A")
+    check("drop: 期待と違う版の log-file が落ちる",
+          len(keep) == 1 and len(drop) == 1, f"keep {len(keep)} / drop {len(drop)}")
+    check("期待値が無ければ何も落とさない",
+          len(camp.filter_by_map_version(entries, None)[0]) == 2)
+    # **log-file 単位**で判定する (1 日の中で 2 版が混ざる日が実在する)
+    check("判定は log-file 単位 (日単位ではない)",
+          camp.filter_by_map_version(entries, "B")[0][0]["id"] == entries[1]["id"])
+
+    cfg = camp.CampaignConfig.load(
+        write_config(tmp, watch={"map_version": "ignore", "on_change": "record"}))
+    check("campaign.yaml から ignore が読める",
+          cfg.watch.map_version == "ignore" and cfg.watch.on_change == "record")
+
+
+
+def test_aggregate_day_scope(tmp: Path) -> None:
+    """`step_aggregate` がその日の passes.csv だけを見ること（2026-10-14）。
+
+    **済んだワークスペースで回し直すと静かに壊れる経路**の退行検出。
+    走行ゼロの日は `extract` が `outputs: []` で記録されるので、「記録が無い」と
+    同じ扱いでディレクトリ全体を glob すると、**その日がキャンペーン全体を飲む**。
+    判定群を state から組む `_run_jsons()` がそれを読むので、日次 σ̂ が全期間 σ̂ に化ける。
+    """
+    import sf_campaign  # noqa: PLC0415
+
+    print("\n[aggregate の日スコープ]")
+    cfg = camp.CampaignConfig.load(write_config(tmp))
+    c = sf_campaign.Campaign.__new__(sf_campaign.Campaign)
+    c.cfg = cfg
+    c.state = camp.CampaignState.load(cfg.state_path)
+    c.groups = {"ne": ["sf_001"]}
+    rd = cfg.runs_dir / "ne"
+    rd.mkdir(parents=True, exist_ok=True)
+    for rid in ("1001_100000", "1001_110000", "1002_100000"):
+        (rd / f"{rid}.passes.csv").write_text("x\n", encoding="utf-8")
+
+    def day_csv(day: str) -> list:
+        ex = c.state.step(day, "extract")
+        out = [Path(o) for o in (ex.get("outputs") or [])
+               if str(o).startswith(str(rd) + "/") and str(o).endswith(".passes.csv")]
+        if not out:
+            out = sorted(rd.glob(f"{day[5:7]}{day[8:10]}_*.passes.csv"))
+        return out
+
+    # (1) 記録がある日 -> その日の分だけ
+    c.state.record("2026-10-01", "extract", camp.OK,
+                   outputs=[str(rd / "1001_100000.passes.csv"),
+                            str(rd / "1001_110000.passes.csv")])
+    check("記録がある日はその記録どおり", len(day_csv("2026-10-01")) == 2)
+
+    # (2) **走行ゼロの日**（記録はあるが 0 本）-> 全体を飲まない
+    c.state.record("2026-10-03", "extract", camp.SKIPPED, outputs=[],
+                   note="この日は走行なし")
+    got = day_csv("2026-10-03")
+    check("走行ゼロの日はキャンペーン全体を飲まない", got == [], str(got))
+
+    # (3) 記録が失われている日 -> run_id の日付で絞って拾う（原本の 05-29 がこの形）
+    got = day_csv("2026-10-02")
+    check("記録が無い日は run_id の日付で絞る",
+          [p.name for p in got] == ["1002_100000.passes.csv"], str(got))
+
+
+def test_rollup_and_section_day_list(tmp: Path) -> None:
+    print("\n[19] Stage B のロールアップと、区間定義日の名指し")
+    check("rollup の既定は and (従来の採否)", camp.Bootstrap().rollup == "and")
+    check("rate を読む", camp.Bootstrap.from_doc({"rollup": "rate"}).rollup == "rate")
+    try:
+        camp.Bootstrap.from_doc({"rollup": "maybe"})
+        bad = False
+    except camp.CampaignError:
+        bad = True
+    check("and / rate 以外は例外", bad)
+
+    # ★ 日の名指し。数値なら従来どおり「先頭から K 日」。
+    b = camp.Bootstrap.from_doc({"section_days": ["2026-04-28", "20260429"]})
+    check("section_days に日の一覧を書ける",
+          b.section_day_list == ("2026-04-28", "2026-04-29"), str(b.section_day_list))
+    check("名指しの本数が K になる", b.section_days == 2, str(b.section_days))
+    check("数値なら名指しは空",
+          camp.Bootstrap.from_doc({"section_days": 3}).section_day_list == ())
+
+    cfg = camp.CampaignConfig.load(
+        write_config(tmp, bootstrap={"section_days": ["2026-10-04"], "n_base": 3,
+                                     "groups": {"ne": ["sf_101"]}}))
+    check("cfg.section_days は名指しを返す",
+          cfg.section_days == ("2026-10-04",), str(cfg.section_days))
+    # **名指しは days の外でもよい** (期間に無い日で区間を決めたい場合がある)
+    cfg2 = camp.CampaignConfig.load(
+        write_config(tmp, bootstrap={"section_days": ["2025-01-01"], "n_base": 3,
+                                     "groups": {"ne": ["sf_101"]}}))
+    check("名指しは期間の外でも通る", cfg2.section_days == ("2025-01-01",))
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="campaign_test_"))
     try:
@@ -600,6 +1259,13 @@ def main() -> int:
         test_cli_dry_run(tmp)
         test_run_dirs(tmp)
         test_misc(tmp)
+        test_download_parallel(tmp)
+        test_delta_and_groups(tmp)
+        test_delta_phase(tmp)
+        test_sections_bbox(tmp)
+        test_map_version_policy(tmp)
+        test_rollup_and_section_day_list(tmp)
+        test_aggregate_day_scope(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print()
