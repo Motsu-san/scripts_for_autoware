@@ -22,6 +22,20 @@ if [ -z "$SAVE_DIR" ]; then
 fi
 
 # トピックリストの選択
+# 入力 bag に当時の localization 出力が入っていると、lib/playback.sh が再生時に *_recorded へ
+# remap する(REMAP_RECORDED_OUTPUT)。output 系ではそれも録っておき、再生結果 bag 1 本で
+# 当時 vs 今を比較できるようにする(入力 bag に無ければ何も記録されないだけ)。
+# /diagnostics_recorded は容量が大きいので入れない。
+RECORDED_REFERENCE_TOPICS=(
+  /localization/kinematic_state_recorded
+  /localization/pose_estimator/pose_with_covariance_recorded
+  /localization/pose_estimator/transform_probability_recorded
+  /localization/pose_estimator/nearest_voxel_transformation_likelihood_recorded
+  /localization/pose_estimator/iteration_num_recorded
+  /localization/pose_estimator/exe_time_ms_recorded
+  /localization/pose_twist_fusion_filter/biased_pose_with_covariance_recorded
+)
+
 case "$TOPIC_TYPE" in
     "default")
         # For localization replay (Default)
@@ -247,6 +261,12 @@ case "$TOPIC_TYPE" in
         echo "Error: Unknown TOPIC_TYPE: $TOPIC_TYPE"
         echo "Available types: default, concatenated_only, calibration, lidar-marker_replay, full-sensing_replay, output, output_pose_mean, output_lidar-marker, convergence, occlusion, output_localization_evaluation_scrpts"
         exit 1
+        ;;
+esac
+
+case "$TOPIC_TYPE" in
+    output|output_pose_mean|output_lidar-marker)
+        TOPICS+=("${RECORDED_REFERENCE_TOPICS[@]}")
         ;;
 esac
 

@@ -105,9 +105,12 @@ class RosbagPlayer:
 
         # リマップ(--topicsで指定したトピックをリマップ)
         # 注意: --topicsで指定するトピック名はリマップ前の名前(rosbag内の元の名前)
+        # 注意: Humble の --remap は nargs='+'。'--remap A --remap B' と繰り返すと B しか効かないため、
+        # 1 つの --remap の後ろに全ルールを並べる
         if self.remap:
+            cmd.append('--remap')
             for remap in self.remap:
-                cmd.extend(['--remap', remap])
+                cmd.append(remap)
                 print(f"リマップ設定: {remap}", flush=True)
 
         print(f"実行コマンド: {' '.join(cmd)}", flush=True)
@@ -187,6 +190,15 @@ def main():
     )
 
     parser.add_argument(
+        '--source-remap',
+        action='append',
+        default=[],
+        type=parse_remap,
+        help='元のrosbag側のトピック名をリマップ(OLD:=NEW形式)。複数回指定可能。'
+             '当時の localization 出力を *_recorded へ逃がす用途'
+    )
+
+    parser.add_argument(
         '--topics-only',
         action='store_true',
         help='記録したrosbagの指定トピックのみを再生(注意: ros2 bag playには--exclude-topicsがないため、元のrosbagはそのまま再生されます。--remapを使用して競合を避けてください)'
@@ -238,6 +250,15 @@ def main():
         print(f"クロック周波数: {args.clock} Hz", flush=True)
     if args.remap:
         print(f"リマップ: {', '.join(args.remap)}", flush=True)
+    if args.source_remap:
+        print(f"元のrosbagのリマップ: {', '.join(args.source_remap)}", flush=True)
+        # 両プレイヤーのリマップ先が同じ名前になると、当時の出力と比較用の出力が混ざる
+        src_targets = {r.split(':=', 1)[1] for r in args.source_remap}
+        clash = [r for r in args.remap if r.split(':=', 1)[1] in src_targets]
+        if clash:
+            print(f"エラー: 元のrosbagと記録したrosbagのリマップ先が衝突しています: {', '.join(clash)}",
+                  file=sys.stderr)
+            sys.exit(2)
     print("=" * 50, flush=True)
     print(flush=True)
 
@@ -248,6 +269,7 @@ def main():
     source_player = RosbagPlayer(
         bag_path=str(source_bag),
         exclude_topics=None,  # ros2 bag playには--exclude-topicsがないため常にNone
+        remap=args.source_remap,
         rate=args.rate,
         clock_hz=args.clock,
         start_offset=args.start_offset

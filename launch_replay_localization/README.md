@@ -48,6 +48,27 @@ cd ~/autoware   # Autoware ビルド済みディレクトリ
 
 引数の詳細は `./launch_autoware.sh` を引数なしで実行するとヘルプが表示される。
 
+### 当時の localization 出力を含む bag の再生(`REMAP_RECORDED_OUTPUT`)
+
+入力 bag に当時の出力(`/localization/*` と `/diagnostics`)が入っていると、そのまま流せば再生中の
+Autoware の出力と同名で二重配信され、EKF / NDT の入力に混ざる。そこで再生時に
+`<元の名前>_recorded` へ remap する(`ros2 bag info` で bag 内のトピックを見て自動判定)。
+
+| `REMAP_RECORDED_OUTPUT` | 挙動 |
+|---|---|
+| `auto`(既定) | `true` と同じ。ただし `POSE_SOURCE_ID=99` では `false`(bag の pose を EKF 入力に使うため) |
+| `true` | 常に remap |
+| `false` | 従来どおり bag のトピック名のまま再生 |
+
+- `/localization/util/*` は対象外(`lidar-marker_replay` では `downsample/pointcloud` が NDT の入力そのもの)。
+  対象は `RECORDED_OUTPUT_TOPIC_REGEX` / `RECORDED_OUTPUT_EXCLUDE_REGEX`(awk の ERE)で変更できる
+- remap したトピックはログに `Remap recorded output:` として出る。出力を含まない bag では何も変わらない
+- `--compare-bag` 併用時、`--compare-topics` のうち同じ条件に合うもの(`/localization/*`・`/diagnostics`)は
+  `*_compare` になる(例: `/localization/kinematic_state_compare`)。`REMAP_RECORDED_OUTPUT` に関係なく常に行う。
+  再生中の出力・source bag の `*_recorded`・compare bag の `*_compare` が同名になることはない
+- `TOPIC_TYPE=output` 系の録画には主要な `*_recorded` も入る(当時 vs 今を 1 本の bag で比較できる)
+- `/tf_static` 補助プレイヤー(`-t` でオフセット再生時)は対象外
+
 ## `TOPIC_TYPE`(録画トピックセット)
 
 `record_rosbag_localization_replay.sh` が定義するトピックのプリセット。用途に応じて選択する。

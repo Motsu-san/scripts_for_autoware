@@ -259,6 +259,7 @@ def build_bag_play_cmd(
     start_offset: float,
     clock_hz: Optional[float],
     use_bag_clock: bool,
+    remaps: Optional[List[str]] = None,
 ) -> List[str]:
     cmd = [
         "ros2",
@@ -274,6 +275,9 @@ def build_bag_play_cmd(
     if not use_bag_clock:
         hz = clock_hz if clock_hz is not None else DEFAULT_PLAY_CLOCK_HZ
         cmd.extend(["--clock", str(hz)])
+    if remaps:
+        # --remap is nargs='+' in Humble: repeating it keeps only the last one.
+        cmd.extend(["--remap", *remaps])
     return cmd
 
 
@@ -348,6 +352,13 @@ def main() -> int:
         help="bag 内 /clock を使う(--clock を付けない)",
     )
     parser.add_argument(
+        "--remap",
+        action="append",
+        default=[],
+        metavar="OLD:=NEW",
+        help="ros2 bag play のトピック remap(複数回指定可。まとめて 1 つの --remap で渡す)",
+    )
+    parser.add_argument(
         "--initial-pose-yaml",
         type=Path,
         required=True,
@@ -403,6 +414,7 @@ def main() -> int:
         start_offset=args.start_offset,
         clock_hz=args.clock_hz,
         use_bag_clock=args.use_bag_clock,
+        remaps=args.remap,
     )
     print(f"Starting paused bag play: {' '.join(play_cmd)}", flush=True)
 

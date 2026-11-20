@@ -47,6 +47,39 @@ start_end_time_monitor() {
     END_TIME_MONITOR_PID=$!
 }
 
+# Build REMAP_RULES (OLD:=NEW, no "--remap") for the recorded localization outputs in $ROSBAG.
+# REMAP_RECORDED_OUTPUT: auto (default) | true | false
+#   auto = true, except POSE_SOURCE_ID=99 (odometry only), where the recorded
+#          /localization/pose_estimator/pose_with_covariance is the EKF input on purpose.
+build_recorded_output_remaps() {
+    REMAP_RULES=()
+    local mode="${REMAP_RECORDED_OUTPUT:-auto}"
+    if [ "$mode" = "auto" ]; then
+        if [ "$POSE_SOURCE_ID" = "99" ]; then
+            mode=false
+            echo "REMAP_RECORDED_OUTPUT: auto -> false (POSE_SOURCE_ID=99 uses the recorded pose as input; set REMAP_RECORDED_OUTPUT=true to force)" | tee -a $LAUNCH_LOG_FILE
+        else
+            mode=true
+        fi
+    fi
+    if [ "$mode" != "true" ]; then
+        echo "Remap recorded output: disabled (REMAP_RECORDED_OUTPUT=${REMAP_RECORDED_OUTPUT:-auto})" | tee -a $LAUNCH_LOG_FILE
+        return 0
+    fi
+    local rule
+    while IFS= read -r rule; do
+        [ -n "$rule" ] && REMAP_RULES+=("$rule")
+    done < <(bag_recorded_output_remaps "$ROSBAG")
+    if [ ${#REMAP_RULES[@]} -eq 0 ]; then
+        echo "Remap recorded output: none (no /localization/* or /diagnostics in rosbag)" | tee -a $LAUNCH_LOG_FILE
+    else
+        echo "Remap recorded output: ${#REMAP_RULES[@]} topic(s) -> *_recorded (REMAP_RECORDED_OUTPUT=false to disable)" | tee -a $LAUNCH_LOG_FILE
+        for rule in "${REMAP_RULES[@]}"; do
+            echo "  $rule" | tee -a $LAUNCH_LOG_FILE
+        done
+    fi
+}
+
 start_playback() {
     echo "Starting rosbag playback..." | tee -a $LAUNCH_LOG_FILE
 
@@ -75,6 +108,11 @@ start_playback() {
         echo "No /clock in rosbag: play with --clock $PLAY_CLOCK_HZ" | tee -a $LAUNCH_LOG_FILE
     fi
 
+    # ros2 bag play --remap is nargs='+' (Humble): one --remap followed by all rules.
+    build_recorded_output_remaps
+    REMAP_ARGS=()
+    [ ${#REMAP_RULES[@]} -gt 0 ] && REMAP_ARGS=(--remap "${REMAP_RULES[@]}")
+
     TF_STATIC_LOOP_ON_OFFSET="${TF_STATIC_LOOP_ON_OFFSET:-true}"
     if [ "$TF_STATIC_LOOP_ON_OFFSET" = "true" ] && [ -n "$START_OFFSET_SEC" ] && awk "BEGIN{exit !($START_OFFSET_SEC > 0)}"; then
         if bag_has_tf_static_topic "$ROSBAG"; then
@@ -94,29 +132,48 @@ start_playback() {
         if [ ! -f "$PLAY_MULTIPLE_SCRIPT" ]; then
             echo "Error: play_multiple_rosbags.py not found at $PLAY_MULTIPLE_SCRIPT" | tee -a $LAUNCH_LOG_FILE
             echo "Falling back to single rosbag playback..." | tee -a $LAUNCH_LOG_FILE
-            run_with_playback_log ros2 bag play "${ROSBAG}" -r "$PLAYBACK_RATE" "${PLAY_OFFSET_ARGS[@]}" "${CLOCK_ARGS[@]}"
+            run_with_playback_log ros2 bag play "${ROSBAG}" -r "$PLAYBACK_RATE" "${PLAY_OFFSET_ARGS[@]}" "${CLOCK_ARGS[@]}" "${REMAP_ARGS[@]}"
         else
             echo "Using play_multiple_rosbags.py for simultaneous playback..." | tee -a $LAUNCH_LOG_FILE
             if [ ! -f "$COMPARE_BAG" ] && [ ! -d "$COMPARE_BAG" ]; then
                 echo "Error: Compare bag not found: $COMPARE_BAG" | tee -a $LAUNCH_LOG_FILE
                 echo "Falling back to single rosbag playback..." | tee -a $LAUNCH_LOG_FILE
-                run_with_playback_log ros2 bag play "${ROSBAG}" -r "$PLAYBACK_RATE" "${PLAY_OFFSET_ARGS[@]}" "${CLOCK_ARGS[@]}"
+                run_with_playback_log ros2 bag play "${ROSBAG}" -r "$PLAYBACK_RATE" "${PLAY_OFFSET_ARGS[@]}" "${CLOCK_ARGS[@]}" "${REMAP_ARGS[@]}"
             else
-                echo "Executing: python3 -u $PLAY_MULTIPLE_SCRIPT ... -r $PLAYBACK_RATE ${PLAY_OFFSET_ARGS[*]}" | tee -a $LAUNCH_LOG_FILE
-                run_with_playback_log python3 -u "$PLAY_MULTIPLE_SCRIPT" \
-                    --source-bag "$ROSBAG" \
-                    --recorded-bag "$COMPARE_BAG" \
-                    --recorded-topics "${COMPARE_TOPICS[@]}" \
-                    --remap /localization/pose_twist_fusion_filter/biased_pose_with_covariance:=/localization/pose_twist_fusion_filter/biased_pose_with_covariance_recorded \
-                    -r "$PLAYBACK_RATE" \
+                # Source bag outputs -> *_recorded (REMAP_RULES); compare bag outputs -> *_compare,
+                # so recorded, compare and live never share a topic name.
+                local _CMP_RULES=() _rule
+                while IFS= read -r _rule; do
+                    [ -n "$_rule" ] && _CMP_RULES+=("$_rule")
+                done < <(printf '%s\n' "${COMPARE_TOPICS[@]}" | recorded_output_remaps_from_topics _compare)
+                local _PLAY_MULTI_ARGS=(
+                    python3 -u "$PLAY_MULTIPLE_SCRIPT"
+                    --source-bag "$ROSBAG"
+                    --recorded-bag "$COMPARE_BAG"
+                    --recorded-topics "${COMPARE_TOPICS[@]}"
+                    -r "$PLAYBACK_RATE"
                     "${PLAY_OFFSET_ARGS[@]}"
+                )
+                if [ ${#_CMP_RULES[@]} -gt 0 ]; then
+                    echo "Remap compare bag: ${#_CMP_RULES[@]} topic(s) -> *_compare" | tee -a $LAUNCH_LOG_FILE
+                    for _rule in "${_CMP_RULES[@]}"; do
+                        echo "  $_rule" | tee -a $LAUNCH_LOG_FILE
+                        _PLAY_MULTI_ARGS+=(--remap "$_rule")
+                    done
+                fi
+                for _rule in "${REMAP_RULES[@]}"; do
+                    _PLAY_MULTI_ARGS+=(--source-remap "$_rule")
+                done
+                echo "Executing: ${_PLAY_MULTI_ARGS[*]}" | tee -a $LAUNCH_LOG_FILE
+                run_with_playback_log "${_PLAY_MULTI_ARGS[@]}"
+                unset _PLAY_MULTI_ARGS _CMP_RULES
             fi
         fi
     else
         if [ "$PRIME_BAG_PLAYBACK" = "true" ]; then
             if [ ! -f "$PRIME_BAG_SCRIPT" ]; then
                 echo "Error: $PRIME_BAG_SCRIPT not found; falling back to direct ros2 bag play" | tee -a $LAUNCH_LOG_FILE
-                run_with_playback_log ros2 bag play "${ROSBAG}" -r "$PLAYBACK_RATE" "${PLAY_OFFSET_ARGS[@]}" "${CLOCK_ARGS[@]}"
+                run_with_playback_log ros2 bag play "${ROSBAG}" -r "$PLAYBACK_RATE" "${PLAY_OFFSET_ARGS[@]}" "${CLOCK_ARGS[@]}" "${REMAP_ARGS[@]}"
             else
                 local _PRIME_ARGS=(
                     python3 -u "$PRIME_BAG_SCRIPT"
@@ -127,6 +184,10 @@ start_playback() {
                     --stamp-unix-sec "$START_UNIX_TIME"
                     --settle-sec "${INITIAL_POSE_SETTLE_SEC:-5}"
                 )
+                local _rule
+                for _rule in "${REMAP_RULES[@]}"; do
+                    _PRIME_ARGS+=(--remap "$_rule")
+                done
                 if bag_has_clock_topic "$ROSBAG"; then
                     _PRIME_ARGS+=(--use-bag-clock)
                 else
@@ -138,7 +199,7 @@ start_playback() {
                 unset _PRIME_ARGS
             fi
         else
-            run_with_playback_log ros2 bag play "${ROSBAG}" -r "$PLAYBACK_RATE" "${PLAY_OFFSET_ARGS[@]}" "${CLOCK_ARGS[@]}"
+            run_with_playback_log ros2 bag play "${ROSBAG}" -r "$PLAYBACK_RATE" "${PLAY_OFFSET_ARGS[@]}" "${CLOCK_ARGS[@]}" "${REMAP_ARGS[@]}"
         fi
     fi
 
