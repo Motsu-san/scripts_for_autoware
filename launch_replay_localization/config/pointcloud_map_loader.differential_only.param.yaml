@@ -1,0 +1,25 @@
+# pointcloud_map_loader parameters for localization replay.
+#
+# Copied from autoware_map_config/config/pointcloud_map_loader.param.yaml, with
+# enable_whole_load set to false.
+#
+# Why: the loader reads the whole map before it creates the differential-load service
+# (/map/get_differential_pointcloud_map) that NDT uses. With a large tiled map
+# (e.g. 5.3 GB / 30k tiles), the initial pose arrived while the service did not exist yet,
+# so the NDT align failed with "No InputTarget" and localization never started.
+# NDT only needs the differential service, so skipping the whole load makes the service
+# available right away. Side effect: RViz no longer shows the whole pointcloud map.
+#
+# Passed via pointcloud_map_loader_param_path:= by lib/launch_nodes.sh.
+# Set MAP_WHOLE_LOAD=true to use the upstream file (whole load enabled) instead.
+/**:
+  ros__parameters:
+    enable_whole_load: false
+    enable_downsampled_whole_load: false
+    enable_partial_load: true
+    enable_selected_load: false
+
+    # only used when downsample_whole_load enabled
+    leaf_size: 3.0 # downsample leaf size [m]
+    pcd_paths_or_directory: [$(var pointcloud_map_path)] # Path to the pointcloud map file or directory
+    pcd_metadata_path: $(var pointcloud_map_metadata_path) # Path to pointcloud metadata file

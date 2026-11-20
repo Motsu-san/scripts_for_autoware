@@ -32,6 +32,7 @@ class InitialPoseSetter(Node):
         pose_data,
         skip_initial_localization=False,
         stamp_unix_sec=None,
+        map_wait_timeout_sec=180.0,
     ):
         super().__init__('initial_pose_setter')
 
@@ -102,6 +103,13 @@ class InitialPoseSetter(Node):
         x = msg.pose.pose.position.x
         y = msg.pose.pose.position.y
         z = msg.pose.pose.position.z
+        if not skip_initial_localization and map_wait_timeout_sec > 0.0:
+            # pose_initializer runs the NDT align as soon as it gets the pose, and NDT gives up
+            # after waiting 1 s for the map service ("No InputTarget") without retrying.
+            # With a large map the service only appears after the loader has finished, so wait
+            # for it here instead of publishing into a failed align.
+            self.wait_for_pointcloud_map(timeout_sec=map_wait_timeout_sec)
+
         self.get_logger().info(f'Publishing initial pose: x={x:.2f}, y={y:.2f}, z={z:.2f}')
         # Publish once only: repeating the same initial pose caused pose_initializer to run
         # multiple full cycles (EKF/NDT deactivate → ndt_align → activate) per message,
@@ -349,6 +357,14 @@ Examples:
         help='initial pose の header.stamp に使う UNIX 時刻(省略時は get_clock().now())',
     )
     parser.add_argument(
+        '--map-wait-timeout-sec',
+        type=float,
+        default=float(os.environ.get('MAP_WAIT_TIMEOUT_SEC', '180')),
+        help='初期位置を送る前に /map/get_differential_pointcloud_map を待つ最大秒数'
+             '(既定 180、環境変数 MAP_WAIT_TIMEOUT_SEC でも指定可、0 で待たない)。'
+             '時間切れでもそのまま送信する',
+    )
+    parser.add_argument(
         'pose_args',
         nargs='+',
         help='Either a YAML file path or 7 pose values (x y z qx qy qz qw)'
@@ -375,6 +391,7 @@ Examples:
         pose_data,
         skip_initial_localization=skip_initial_localization,
         stamp_unix_sec=args.stamp_unix_sec,
+        map_wait_timeout_sec=args.map_wait_timeout_sec,
     )
 
     # Keep node alive briefly to ensure operations complete

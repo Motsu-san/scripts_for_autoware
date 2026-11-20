@@ -52,19 +52,37 @@ launch_autoware_nodes() {
             control:=$LAUNCH_CONTROL
             use_sim_time:=$USE_SIM_TIME
             rviz:=$RVIZ
+            # is_redundant=auto(level4) だと EKF の trigger_node が service_divider 経由にリマップされるが、
+            # logging_simulator(is_multi_domain=false) では generic_service_divider が起動せず応答しなくなるため無効化
+            is_redundant:=false
             "${_POSE_SOURCE_LAUNCH_ARG[@]}"
         )
         [ -n "$RVIZ_CONFIG" ] && _LOGGING_SIM_ARGS+=( "rviz_config:=$RVIZ_CONFIG" )
+        # 大きな分割地図では全体読み込みが終わるまで差分読み込みサービスが立たず、初期位置の
+        # NDT align が "No InputTarget" で失敗するため、既定では全体読み込みを無効化した
+        # パラメータに差し替える(MAP_WHOLE_LOAD=true で upstream の設定のまま)。
+        local _PCD_LOADER_PARAM="$SCRIPT_DIR/config/pointcloud_map_loader.differential_only.param.yaml"
+        if [ "${MAP_WHOLE_LOAD:-false}" != "true" ] && [ -f "$_PCD_LOADER_PARAM" ]; then
+            echo "Pointcloud map loader: differential only (MAP_WHOLE_LOAD=true to load the whole map): $_PCD_LOADER_PARAM" | tee -a $LAUNCH_LOG_FILE
+            _LOGGING_SIM_ARGS+=( "pointcloud_map_loader_param_path:=$_PCD_LOADER_PARAM" )
+        else
+            echo "Pointcloud map loader: upstream parameters (whole load enabled)" | tee -a $LAUNCH_LOG_FILE
+        fi
         ros2 launch autoware_launch logging_simulator.launch.xml "${_LOGGING_SIM_ARGS[@]}" \
             2>&1 | tee -a $LAUNCH_LOG_FILE &
-        unset _LOGGING_SIM_ARGS
+        unset _LOGGING_SIM_ARGS _PCD_LOADER_PARAM
     fi
     unset _LOCALIZATION_STANDALONE_XML _CALL_DIR_LS_XML _loc_pkg_prefix _pkg_ls_xml _POSE_SOURCE_LAUNCH_ARG
 
     sleep 3
 
     echo "Calling trigger_node service..." | tee -a $LAUNCH_LOG_FILE
-    ros2 service call /localization/pose_twist_fusion_filter/trigger_node std_srvs/srv/SetBool "{data: false}" 2>&1 | tee -a $LAUNCH_LOG_FILE
+    # サービスが現れない場合に無言で止まり続けないようタイムアウトを設ける
+    local _TRIGGER_TIMEOUT_SEC=60
+    timeout "$_TRIGGER_TIMEOUT_SEC" ros2 service call /localization/pose_twist_fusion_filter/trigger_node std_srvs/srv/SetBool "{data: false}" 2>&1 | tee -a $LAUNCH_LOG_FILE
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        echo "Warning: trigger_node service call timed out after ${_TRIGGER_TIMEOUT_SEC}s (/localization/pose_twist_fusion_filter/trigger_node not available)" | tee -a $LAUNCH_LOG_FILE >&2
+    fi
 
     sleep 3
 

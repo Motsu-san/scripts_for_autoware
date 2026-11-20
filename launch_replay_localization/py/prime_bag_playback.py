@@ -19,9 +19,10 @@ from typing import List, Optional
 import rclpy
 from builtin_interfaces.msg import Time
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rosgraph_msgs.msg import Clock
-from rosbag2_interfaces.srv import IsPaused, PlayNext, Resume
+from rosbag2_interfaces.srv import Burst, IsPaused, PlayNext, Resume
+from sensor_msgs.msg import PointCloud2
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 SET_INITIAL_POSE_PY = _SCRIPT_DIR / "set_initial_pose.py"
@@ -33,6 +34,11 @@ DEFAULT_SERVICE_TIMEOUT_SEC = 60.0
 DEFAULT_CLOCK_PRIME_TIMEOUT_SEC = 30.0
 CLOCK_TOLERANCE_SEC = 0.5
 MAX_PLAY_NEXT_ATTEMPTS = 200
+# NDT input. The align triggered by the initial pose uses the latest sensor points, so at
+# least one frame has to reach NDT before the pose is sent ("No InputSource" otherwise).
+DEFAULT_SENSOR_TOPIC = "/localization/util/downsample/pointcloud"
+DEFAULT_SENSOR_PRIME_TIMEOUT_SEC = 30.0
+SENSOR_PRIME_BURST_CHUNK = 20
 
 
 def unix_sec_to_time_msg(unix_sec: float) -> Time:
@@ -64,6 +70,9 @@ class BagPlaybackPrimer(Node):
         )
         self._is_paused_cli = self.create_client(
             IsPaused, f"{self._player_prefix}/is_paused"
+        )
+        self._burst_cli = self.create_client(
+            Burst, f"{self._player_prefix}/burst"
         )
         clock_qos = QoSProfile(
             depth=1,
@@ -156,6 +165,68 @@ class BagPlaybackPrimer(Node):
         for _ in range(5):
             self._clock_pub.publish(msg)
             rclpy.spin_once(self, timeout_sec=0.05)
+
+    def prime_sensor_input(self, topic: str, timeout_sec: float) -> bool:
+        """一時停止のまま burst で少しずつ進め、topic に 1 フレーム届くまで待つ。
+
+        初期位置による NDT align は最新の sensor points を使うため、bag を止めたまま
+        何も流れていないと "No InputSource" で失敗し、その後は再試行されない。
+        進めた分だけ sim time は target より先に進む(ログに出す)。
+        """
+        received = [False]
+
+        def _on_msg(_msg: PointCloud2) -> None:
+            received[0] = True
+
+        sub = self.create_subscription(PointCloud2, topic, _on_msg, qos_profile_sensor_data)
+        self.get_logger().info(
+            f"Priming sensor input: bursting until a message arrives on {topic} "
+            f"(timeout {timeout_sec:.0f}s)"
+        )
+        # Give discovery a moment so the first published frame is not missed.
+        settle_end = time.monotonic() + 0.5
+        while time.monotonic() < settle_end:
+            rclpy.spin_once(self, timeout_sec=0.05)
+
+        deadline = time.monotonic() + timeout_sec
+        total = 0
+        try:
+            while not received[0] and time.monotonic() < deadline:
+                result = self._call_sync(
+                    self._burst_cli,
+                    Burst.Request(num_messages=SENSOR_PRIME_BURST_CHUNK),
+                    "burst",
+                    timeout_sec=5.0,
+                )
+                total += int(result.actually_burst)
+                if result.actually_burst == 0:
+                    self.get_logger().warn("burst played no messages (end of bag?)")
+                    break
+                # Let the sensing / downsample pipeline process the burst.
+                wait_end = time.monotonic() + 0.1
+                while time.monotonic() < wait_end and not received[0]:
+                    rclpy.spin_once(self, timeout_sec=0.02)
+        except Exception as exc:
+            self.get_logger().warn(f"sensor priming failed: {exc}")
+        finally:
+            self.destroy_subscription(sub)
+
+        ahead = (
+            f"{self._last_clock_sec - self._target_unix_sec:+.3f}s"
+            if self._last_clock_sec is not None
+            else "unknown"
+        )
+        if received[0]:
+            self.get_logger().info(
+                f"Sensor input ready on {topic} after {total} bag message(s); "
+                f"sim clock vs target: {ahead}"
+            )
+        else:
+            self.get_logger().warn(
+                f"No message on {topic} after {total} bag message(s); sending the initial "
+                f"pose anyway (NDT align may fail with 'No InputSource')"
+            )
+        return received[0]
 
     def resume_playback(self) -> None:
         self.get_logger().info("Calling rosbag2 player resume")
@@ -305,6 +376,17 @@ def main() -> int:
         default=DEFAULT_SERVICE_TIMEOUT_SEC,
         help="player サービス待ちタイムアウト",
     )
+    parser.add_argument(
+        "--sensor-topic",
+        default=DEFAULT_SENSOR_TOPIC,
+        help="initial pose 前に 1 フレーム届くまで待つ NDT 入力トピック",
+    )
+    parser.add_argument(
+        "--sensor-prime-timeout-sec",
+        type=float,
+        default=DEFAULT_SENSOR_PRIME_TIMEOUT_SEC,
+        help="--sensor-topic を待つ最大秒数(0 で無効、時間切れでもそのまま進む)",
+    )
     args = parser.parse_args()
 
     if not args.bag.exists():
@@ -355,6 +437,9 @@ def main() -> int:
             primer.get_logger().info(
                 f"Clock ready (observed≈{observed:.3f}, target={args.stamp_unix_sec:.3f})"
             )
+
+            if not skip_init and args.sensor_prime_timeout_sec > 0.0:
+                primer.prime_sensor_input(args.sensor_topic, args.sensor_prime_timeout_sec)
 
             run_set_initial_pose(
                 args.initial_pose_yaml,

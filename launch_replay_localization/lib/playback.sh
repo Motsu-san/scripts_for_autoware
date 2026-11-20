@@ -79,7 +79,9 @@ start_playback() {
     if [ "$TF_STATIC_LOOP_ON_OFFSET" = "true" ] && [ -n "$START_OFFSET_SEC" ] && awk "BEGIN{exit !($START_OFFSET_SEC > 0)}"; then
         if bag_has_tf_static_topic "$ROSBAG"; then
             echo "Start /tf_static helper player (loop) for offset replay: --topics /tf_static --loop" | tee -a $LAUNCH_LOG_FILE
-            run_with_playback_log_nostdin ros2 bag play "${ROSBAG}" --topics /tf_static --loop
+            # Rename the node so it does not collide with the main player's /rosbag2_player services
+            # (prime_bag_playback.py controls /rosbag2_player/{pause,play_next,resume}).
+            run_with_playback_log_nostdin ros2 bag play "${ROSBAG}" --topics /tf_static --loop --remap __node:=tf_static_player
             TF_STATIC_PLAYER_PID=$ROSBAG_PID
             sleep 1
         else
