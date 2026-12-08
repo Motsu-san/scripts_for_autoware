@@ -33,6 +33,7 @@ rosbag を再生した Localization のリプレイ・評価、NDT 姿勢のば�
 | [`sh/launch_unified_localization.sh`](sh/launch_unified_localization.sh) | `unified_localization` 専用ランチ |
 | [`docs/run_deviation_estimator_with_bag.md`](docs/run_deviation_estimator_with_bag.md) | rosbag 再生による車速・角速度パラメータ推定手順 |
 | [`sh/batch_replay.sh`](sh/batch_replay.sh) / [`sh/batch_compare_localization.sh`](sh/batch_compare_localization.sh) | 複数構成をまとめて再生・比較 |
+| [`py/compare_replay_vs_recorded.py`](py/compare_replay_vs_recorded.py) | 1 本の録画 bag（`TOPIC_TYPE=output`）内で、再生出力と当時の出力（`*_recorded`）の位置姿勢差を車両座標系（縦・横・高さ・roll/pitch/yaw）で評価し、CSV と図を出力 |
 | [`sh/DLR_command*.sh`](sh/) / [`sh/download_dlr_results.sh`](sh/download_dlr_results.sh) | `driving_log_replayer` の実行・結果ダウンロード |
 
 ### NDT 姿勢測定・比較
