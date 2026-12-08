@@ -15,13 +15,13 @@ rosbag を再生した Localization のリプレイ・評価、NDT 姿勢のば�
 | [`measure_ndt_pose_mean/`](measure_ndt_pose_mean/) | direct NDT を複数回実行し、姿勢の平均・ばらつきを測定するツール |
 | [`compare_mean_pose/`](compare_mean_pose/) | 測定した平均姿勢 YAML 同士を比較 |
 | [`fine_tune_odom_calibration/`](fine_tune_odom_calibration/) | rosbag からオドメトリ(車速・角速度)較正値を推定・適用 |
-| [`track_speed_scale_factor/`](track_speed_scale_factor/README.md) | 地図上の固定区間で車速 SF を走行ごとに測り、基準との差を判定して書き換えを提案・記録するオフラインパイプライン |
+| [`track_speed_scale_factor/`](track_speed_scale_factor/README.md) | 地図上の固定区間で車速 SF を走行ごとに測り、基準との差を判定して書き換えを提案・記録するオフラインパイプライン（**移設済み・更新停止**。[下記](#車速-sf-の場所依存性解析)参照） |
 | [`analyze_speed_scale_place_dependency/`](analyze_speed_scale_place_dependency/README.md) | 推定車速 SF の場所依存性を XY 地図上で可視化し、走行間再現性で定量化 |
 | [`cpp/ndt_direct_measure/`](cpp/ndt_direct_measure/) | direct NDT align を直接実行する C++ パッケージ(上記測定ツールが利用) |
 | [`py/`](py/) | rosbag / 点群 / 診断まわりの Python ユーティリティ群 |
 | [`sh/`](sh/) | rosbag マージ・再生・DLR 実行・ビルドなどの補助シェルスクリプト群 |
 | [`docs/`](docs/) | 手順ドキュメント |
-| [`docs/localization/`](docs/localization/README.md) | 車速 SF（`autoware_speed_scale_estimator`）検討資料一式 — 報告資料・個別調査・σ_run 実測・Phase A/B/C 実行記録 |
+| [`docs/localization/`](docs/localization/README.md) | 車速 SF（`autoware_speed_scale_estimator`）検討資料一式 — 報告資料・個別調査・σ_run 実測・Phase A/B/C 実行記録（**移設済み・更新停止**） |
 
 ## 主なツール
 
@@ -51,6 +51,8 @@ rosbag を再生した Localization のリプレイ・評価、NDT 姿勢のば�
 | [`fine_tune_odom_calibration/`](fine_tune_odom_calibration/) | rosbag から車速係数・角速度オフセット等を推定し設定へ適用 |
 
 ### 車速 SF の場所依存性解析
+
+> `track_speed_scale_factor/` と `docs/localization/` は [tier4/track_speed_scale_factor](https://github.com/tier4/track_speed_scale_factor) に移設した（資料は移設先の `docs/`）。ここに残っているのは移設前のスナップショットで、今後は更新しない。
 
 | ツール | 説明 |
 |--------|------|
