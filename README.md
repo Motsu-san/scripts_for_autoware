@@ -17,7 +17,7 @@ rosbag を再生した Localization のリプレイ・評価、NDT 姿勢のば�
 | [`fine_tune_odom_calibration/`](fine_tune_odom_calibration/) | rosbag からオドメトリ(車速・角速度)較正値を推定・適用 |
 | [`track_speed_scale_factor/`](track_speed_scale_factor/README.md) | 地図上の固定区間で車速 SF を走行ごとに測り、基準との差を判定して書き換えを提案・記録するオフラインパイプライン（**移設済み・更新停止**。[下記](#車速-sf-の場所依存性解析)参照） |
 | [`analyze_speed_scale_place_dependency/`](analyze_speed_scale_place_dependency/README.md) | 推定車速 SF の場所依存性を XY 地図上で可視化し、走行間再現性で定量化 |
-| [`cpp/ndt_direct_measure/`](cpp/ndt_direct_measure/) | direct NDT align を直接実行する C++ パッケージ(上記測定ツールが利用) |
+| [`ndt_direct_measure`](https://github.com/Motsu-san/autoware_tools/tree/feat/add_1_shot_ndt_scan_matcher/localization/ndt_direct_measure)(本リポジトリ外) | direct NDT align を直接実行する C++ パッケージ(上記測定ツールが利用)。autoware_tools の `localization/ndt_direct_measure` にあり、ワークスペースでは `src/tools/localization/ndt_direct_measure` |
 | [`py/`](py/) | rosbag / 点群 / 診断まわりの Python ユーティリティ群 |
 | [`sh/`](sh/) | rosbag マージ・再生・DLR 実行・ビルドなどの補助シェルスクリプト群 |
 | [`docs/`](docs/) | 手順ドキュメント |
