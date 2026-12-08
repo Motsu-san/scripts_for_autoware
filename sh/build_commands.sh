@@ -12,6 +12,17 @@ unset ROS_PLUGIN_PATH
 
 mkdir src
 
+# 🔺🔺🔺スクリプトを実行して、autoware.repos に patchを当てる patch for pilot-auto.x2 beta/v4.4, v5
+./patch-autoware-repos-for-humble.sh
+
+# Only for pilot-auto.x2 beta/v4.4 . DO NOT vcs import src <autoware.repos !
+./repos-filter.sh autoware.repos main | vcs import src
+rm src/autoware/launcher/edge_auto_jetson_launch/ -r
+
+# Only for pilot-auto.x2 v5
+vcs import --recursive src < autoware.repos
+
+# normal vcs import
 vcs import src < autoware.repos
 vcs import src < tools.repos
 vcs import src < repositories/autoware.repos
@@ -22,7 +33,7 @@ vcs import src < repositories/autoware-nightly.repos
 source /opt/ros/humble/setup.bash
 sudo apt update && sudo apt upgrade -y
 rosdep update
-rosdep install -y --from-paths src --ignore-src --rosdistro $ROS_DISTRO
+rosdep install -y --from-paths src --ignore-src --rosdistro $ROS_DISTRO -r
 
 
 # build (no limit on CPU usage)
@@ -32,24 +43,26 @@ colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --continu
 
 # build (limiting CPU usage)
 MAKEFLAGS="-j16" colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error 2>&1 | tee build.log
+# full-build with agnocast on pilot-auto.x2 (limiting CPU usage)
+MAKEFLAGS="-j16" ENABLE_AGNOCAST=1 colcon build --symlink-install \
+  --cmake-force-configure \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error \
+  2>&1 | tee build_agnocast.log
 # build for autoware
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error --packages-up-to \
-  tier4_localization_launch autoware_default_adapi_universe autoware_adapi_adaptors \
+MAKEFLAGS="-j16" colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error --packages-up-to \
+  autoware_localization_launch autoware_map_launch autoware_default_adapi_universe autoware_adapi_adaptors \
   sample_sensor_kit_description sample_vehicle_description sample_sensor_kit_launch ndt_direct_measure \
   autoware_imu_corrector autoware_lanelet2_map_visualizer \
   2>&1 | tee build.log
+
 # build (limiting CPU usage) for pilot-auto.x2
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error --cmake-clean-cache --packages-up-to \
-  tier4_localization_launch autoware_default_adapi_universe autoware_adapi_adaptors individual_params j6_gen2_description \
-  tier4_external_api_msgs aip_x2_gen2_description aip_x2_gen2_launch \
+MAKEFLAGS="-j16" colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error --cmake-clean-cache \
+  --packages-up-to tier4_localization_launch tier4_map_launch autoware_global_parameter_loader \
+  j6_gen2_launch individual_params aip_x2_gen2_launch autoware_default_adapi_universe autoware_adapi_adaptors \
   2>&1 | tee build.log
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --packages-up-to \
-  tier4_localization_launch autoware_default_adapi_universe autoware_adapi_adaptors individual_params j6_gen2_description \
-  tier4_external_api_msgs imu_monitor autoware_cuda_pointcloud_preprocessor autoware_localization_rviz_plugin autoware_lanelet2_map_visualizer \
-  2>&1 | tee build.log
-colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error --cmake-clean-cache --packages-up-to \
-  tier4_localization_launch default_ad_api ad_api_adaptors individual_params j6_gen1_description \
-  2>&1 | tee build.log
+colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error \
+  --packages-select autoware_launch 2>&1 | tee -a build.log
+
 # build (limiting CPU usage) for pilot-auto.xx1
 MAKEFLAGS="-j16" colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release --parallel-workers 8 --continue-on-error --packages-up-to \
   tier4_localization_launch autoware_default_adapi ad_api_adaptors individual_params jpntaxi_description \
