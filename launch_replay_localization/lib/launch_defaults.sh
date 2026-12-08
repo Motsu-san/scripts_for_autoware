@@ -36,6 +36,12 @@ apply_launch_defaults() {
     fi
     unset _USE_SIM_TIME_EXPLICITLY_SET
     RVIZ="$LAUNCH_RVIZ"
+    # Haneda airport maps use the Haneda rviz layout unless RVIZ_CONFIG is given
+    # (RVIZ_CONFIG="" keeps the launch default).
+    if [ -z "${RVIZ_CONFIG+set}" ] && [[ "$MAP_PATH" == *haneda* ]] \
+        && [ -f "$HOME/RViz_conf/haneda_airport_20261200.rviz" ]; then
+        RVIZ_CONFIG="$HOME/RViz_conf/haneda_airport_20261200.rviz"
+    fi
     RVIZ_CONFIG="${RVIZ_CONFIG-}"
 
     if [ "$SAVE_LAUNCH_LOG" = "true" ]; then
