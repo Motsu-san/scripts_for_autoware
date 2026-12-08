@@ -75,6 +75,7 @@ Autoware の出力と同名で二重配信され、EKF / NDT の入力に混ざ�
 
 - `default` — Localization リプレイ入力(concatenated pointcloud / imu / velocity / gnss / tf_static)
 - `concatenated_only` — concatenated pointcloud のみ中心
+- `concatenated_output` — `concatenated_only` + Localization 出力（EKF・NDT の pose、NVTL など）。`*_recorded` は入れない（この bag を再生すると自身の出力が `*_recorded` に remap され、名前がぶつかるため）。記録 bag を replay の入力にも、`extract_area_scenes.py`（localization_evaluator_tools）のシーン抽出にも使える
 - `calibration` — オドメトリ調整(`POSE_SOURCE_ID=99`)用
 - `lidar-marker_replay` / `full-sensing_replay` — lidar-marker / フルセンシング構成のリプレイ入力
 - `output` / `output_pose_mean` / `output_lidar-marker` — Localization 出力(評価用)

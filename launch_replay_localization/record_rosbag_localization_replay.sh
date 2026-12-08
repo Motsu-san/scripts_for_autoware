@@ -17,7 +17,7 @@ fi
 if [ -z "$SAVE_DIR" ]; then
     echo "Error: SAVE_DIR is required"
     echo "Usage: $0 <SAVE_DIR> [TOPIC_TYPE]"
-    echo "  TOPIC_TYPE: default, concatenated_only, calibration, lidar-marker_replay, full-sensing_replay, output, output_pose_mean, output_lidar-marker, convergence, occlusion, output_localization_evaluation_scrpts"
+    echo "  TOPIC_TYPE: default, concatenated_only, concatenated_output, calibration, lidar-marker_replay, full-sensing_replay, output, output_pose_mean, output_lidar-marker, convergence, occlusion, output_localization_evaluation_scrpts"
     exit 1
 fi
 
@@ -57,6 +57,32 @@ case "$TOPIC_TYPE" in
           /sensing/gnss/septentrio/nav_sat_fix \
           /sensing/gnss/ublox/nav_sat_fix \
           /tf_static \
+          /clock
+        )
+        ;;
+    "concatenated_output")
+        # concatenated_only + localization outputs: the recorded bag can be both a replay
+        # input (measure_ndt_pose_mean) and a source for extract_area_scenes.py
+        # (velocity_status + EKF pose + NDT pose). /diagnostics is left out (too large).
+        # *_recorded is NOT added: when this bag is replayed later, its /localization/* are
+        # remapped to *_recorded and would collide with the vehicle's *_recorded topics.
+        TOPICS=(
+          /sensing/lidar/concatenated/pointcloud \
+          /vehicle/status/velocity_status \
+          /sensing/imu/tamagawa/imu_raw \
+          /sensing/lidar/front_center/livox/imu \
+          /sensing/gnss/septentrio/nav_sat_fix \
+          /sensing/gnss/ublox/nav_sat_fix \
+          /tf_static \
+          /localization/pose_with_covariance \
+          /localization/kinematic_state \
+          /localization/pose_estimator/pose \
+          /localization/pose_estimator/pose_with_covariance \
+          /localization/pose_estimator/nearest_voxel_transformation_likelihood \
+          /localization/pose_estimator/transform_probability \
+          /localization/pose_estimator/iteration_num \
+          /localization/pose_estimator/exe_time_ms \
+          /localization/pose_twist_fusion_filter/biased_pose_with_covariance \
           /clock
         )
         ;;
@@ -260,7 +286,7 @@ case "$TOPIC_TYPE" in
         ;;
     *)
         echo "Error: Unknown TOPIC_TYPE: $TOPIC_TYPE"
-        echo "Available types: default, concatenated_only, calibration, lidar-marker_replay, full-sensing_replay, output, output_pose_mean, output_lidar-marker, convergence, occlusion, output_localization_evaluation_scrpts"
+        echo "Available types: default, concatenated_only, concatenated_output, calibration, lidar-marker_replay, full-sensing_replay, output, output_pose_mean, output_lidar-marker, convergence, occlusion, output_localization_evaluation_scrpts"
         exit 1
         ;;
 esac
