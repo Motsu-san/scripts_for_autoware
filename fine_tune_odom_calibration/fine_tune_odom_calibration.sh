@@ -105,6 +105,9 @@ sync_param_yaml_to_install() {
     if [[ -z "$dst" || "$src" == "$dst" ]]; then
         return 0
     fi
+    if [[ "$(realpath -m "$src")" == "$(realpath -m "$dst")" ]]; then
+        return 0
+    fi
     if [[ ! -f "$src" ]]; then
         echo "Error: 同期元 param がありません: $src ($label)" >&2
         return 1
@@ -345,7 +348,10 @@ if [[ -z "$MEAN_NDT_POSE_YAML" ]]; then
     exit 2
 fi
 
+VEL_PARAM_AUTO=0
+IMU_PARAM_AUTO=0
 if [[ -z "$VEL_PARAM_YAML" ]]; then
+    VEL_PARAM_AUTO=1
     if ! VEL_PARAM_YAML="$(resolve_param_yaml_in_ws "$AUTOWARE_WS" "vehicle_velocity_converter.param.yaml")"; then
         echo "Error: vehicle_velocity_converter.param.yaml を AUTOWARE_WS から解決できません: $AUTOWARE_WS" >&2
         echo "  --vehicle-velocity-param-yaml を指定してください" >&2
@@ -354,6 +360,7 @@ if [[ -z "$VEL_PARAM_YAML" ]]; then
     echo "Info: vehicle_velocity_converter.param.yaml を自動解決: $VEL_PARAM_YAML" >&2
 fi
 if [[ -z "$IMU_PARAM_YAML" ]]; then
+    IMU_PARAM_AUTO=1
     if ! IMU_PARAM_YAML="$(resolve_param_yaml_in_ws "$AUTOWARE_WS" "imu_corrector.param.yaml")"; then
         echo "Error: imu_corrector.param.yaml を AUTOWARE_WS から解決できません: $AUTOWARE_WS" >&2
         echo "  --imu-corrector-param-yaml を指定してください" >&2
@@ -364,11 +371,21 @@ fi
 
 VEL_PARAM_INSTALL_YAML=""
 IMU_PARAM_INSTALL_YAML=""
-if VEL_PARAM_INSTALL_YAML="$(resolve_install_param_yaml_in_ws "$AUTOWARE_WS" "vehicle_velocity_converter.param.yaml")"; then
+# install 側の同期先は sample_sensor_kit を自動解決した場合だけ使う。
+# param YAML を明示指定した場合 (individual_params 等) に sample_sensor_kit の install を
+# 同期先にすると、symlink-install 経由で無関係な sample_sensor_kit の src を上書きしてしまう。
+if [[ "$VEL_PARAM_AUTO" == "1" ]] && VEL_PARAM_INSTALL_YAML="$(resolve_install_param_yaml_in_ws "$AUTOWARE_WS" "vehicle_velocity_converter.param.yaml")"; then
     echo "Info: launch 用 vehicle_velocity_converter.param.yaml (install): $VEL_PARAM_INSTALL_YAML" >&2
+else
+    VEL_PARAM_INSTALL_YAML=""
 fi
-if IMU_PARAM_INSTALL_YAML="$(resolve_install_param_yaml_in_ws "$AUTOWARE_WS" "imu_corrector.param.yaml")"; then
+if [[ "$IMU_PARAM_AUTO" == "1" ]] && IMU_PARAM_INSTALL_YAML="$(resolve_install_param_yaml_in_ws "$AUTOWARE_WS" "imu_corrector.param.yaml")"; then
     echo "Info: launch 用 imu_corrector.param.yaml (install): $IMU_PARAM_INSTALL_YAML" >&2
+else
+    IMU_PARAM_INSTALL_YAML=""
+fi
+if [[ "$VEL_PARAM_AUTO" == "0" || "$IMU_PARAM_AUTO" == "0" ]]; then
+    echo "Info: 明示指定した param YAML は install 同期しません(symlink-install 前提。--symlink-install でない場合は apply 後に colcon build が必要)" >&2
 fi
 if [[ -n "$VEL_PARAM_INSTALL_YAML" && "$VEL_PARAM_YAML" != "$VEL_PARAM_INSTALL_YAML" ]]; then
     echo "Info: apply 先 (edit): $VEL_PARAM_YAML" >&2
