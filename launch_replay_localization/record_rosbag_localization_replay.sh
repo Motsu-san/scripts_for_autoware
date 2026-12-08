@@ -61,13 +61,14 @@ case "$TOPIC_TYPE" in
         )
         ;;
     "calibration")
-        # オドメトリ調整(POSE_SOURCE_ID=99): EKF の odom 融合 pose + 車速・IMU
+        # オドメトリ調整(POSE_SOURCE_ID=99、または 0 + environment_adaptor): EKF pose + 車速・IMU + environment_id
         TOPICS=(
           /vehicle/status/velocity_status \
           /sensing/imu/tamagawa/imu_raw \
           /sensing/lidar/front_center/livox/imu \
           /localization/pose_estimator/pose_with_covariance \
           /localization/pose_twist_fusion_filter/biased_pose_with_covariance \
+          /localization/environment_adaptor/debug/environment_id \
           /tf_static \
           /clock
         )

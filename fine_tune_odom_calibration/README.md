@@ -73,6 +73,32 @@ cd ~/autoware
 | `--abort-on-divergence` | 位置誤差が 2 連続で悪化したら停止 |
 | `--dry-run` | launch / apply をスキップ(`SKIP_LAUNCH=1` 時は calibrate のみ) |
 
+### NDT 有効 (POSE_SOURCE_ID=0) + environment_adaptor モード
+
+オドメトリのみ (99) で走らせられる直線データが無い場合、NDT を有効にしたまま、地図の `degenerate_area`
+(例: `subtype=feature_poor_road`) 区間だけ environment_adaptor の pose 共分散を大きくして NDT を実質 OFF にし、
+その区間のデッドレコニング誤差で較正する。
+
+```bash
+~/scripts_for_autoware/fine_tune_odom_calibration/fine_tune_odom_calibration.sh MAP BAG \
+  --mean-ndt-pose-yaml <mean_ndt_pose.yaml> \
+  --pose-source-id 0 --start-env-id 2 \
+  --vehicle-velocity-param-yaml <...> --imu-corrector-param-yaml <...>
+```
+
+| オプション | 説明 |
+|---|---|
+| `--pose-source-id N` | launch の POSE_SOURCE_ID(既定 99)。0 で NDT 有効 |
+| `--start-env-id ID` | 録画 bag の `/localization/environment_adaptor/debug/environment_id` が ID になった最初の時刻 (initial_pose 時刻以降) を積分始点にする。calibrate_odom_from_bag.py にも同名オプションあり |
+
+前提・注意:
+
+- `use_autoware_environment_adaptor:=true` で launch されること(`launch_autoware.sh` は渡さないので、WS 側 launch の default を true にしておく)。
+- 区間に入る前は NDT が EKF を補正しているため、`--start-env-id` を指定しないと積分区間が長すぎて補正量が過小になる(警告を出す)。
+- 区間途中で environment_id が外れたらエラー、終点直前 1 秒以内に外れた場合と t_ref 時点で ID でない場合は警告。終点は区間の内側に十分入るようポリゴンを定義すること。
+- 共分散を大きくしても EKF は NDT を弱く取り込み続けるので、区間内の EKF と NDT (`/localization/pose_estimator/pose_with_covariance`) の乖離推移を確認すること。
+- 出力 YAML の `environment_window` に進入時刻・サンプル数を記録する。
+
 ### 環境変数
 
 | 変数 | 説明 |

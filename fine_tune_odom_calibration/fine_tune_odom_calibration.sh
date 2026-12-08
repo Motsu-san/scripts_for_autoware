@@ -21,6 +21,11 @@
 #   --abort-on-divergence     2 連続で位置誤差が悪化したら停止
 #   --initial-pose-yaml PATH  省略時は dirname(SOURCE_ROSBAG)/initial_pose.yaml
 #   --pose-topic TOPIC        キャリブ用 pose(既定: EKF biased_pose / オドメトリのみ走行 POSE_SOURCE_ID=99)
+#   --pose-source-id N        launch の POSE_SOURCE_ID(既定: 99 = オドメトリのみ)。
+#                             0 (NDT) にする場合は environment_adaptor で NDT を実質 OFF にする区間を地図に定義し、
+#                             --start-env-id でその区間への進入時刻を積分始点にすること
+#   --start-env-id ID         録画 bag の environment_adaptor/debug/environment_id が ID になった最初の時刻を
+#                             積分始点にする(例: feature_poor_road=2)
 #
 # rosbag 再生は initial_pose 時刻 (-t) から mean_ndt_pose の target_unix_sec を
 # 1の位(整数秒)切り上げした時刻 (-T) まで(キャリブ区間の終端を確実に含める)。
@@ -56,6 +61,8 @@ VEL_PARAM_YAML=""
 IMU_PARAM_YAML=""
 INITIAL_POSE_YAML=""
 POSE_TOPIC="${POSE_TOPIC:-$DEFAULT_POSE_TOPIC}"
+POSE_SOURCE_ID=99
+START_ENV_ID=""
 EXTRA_LAUNCH_ARGS="${EXTRA_LAUNCH_ARGS:-}"
 
 SAMPLE_SENSOR_KIT_CONFIG_SRC_REL="src/launcher/autoware_launch/sensor_kit/sample_sensor_kit_launch/sample_sensor_kit_description/config"
@@ -292,6 +299,14 @@ while [[ $# -gt 0 ]]; do
             POSE_TOPIC="$2"
             shift 2
             ;;
+        --pose-source-id)
+            POSE_SOURCE_ID="$2"
+            shift 2
+            ;;
+        --start-env-id)
+            START_ENV_ID="$2"
+            shift 2
+            ;;
         --convergence-lat-threshold)
             LAT_THRESHOLD="$2"
             shift 2
@@ -340,6 +355,22 @@ fi
 
 MAP_PATH="$1"
 SOURCE_ROSBAG="$2"
+
+if [[ ! "$POSE_SOURCE_ID" =~ ^(0|1|99)$ ]]; then
+    echo "Error: --pose-source-id は 0 / 1 / 99 のいずれか: $POSE_SOURCE_ID" >&2
+    exit 2
+fi
+if [[ -n "$START_ENV_ID" && ! "$START_ENV_ID" =~ ^[0-9]+$ ]]; then
+    echo "Error: --start-env-id は整数: $START_ENV_ID" >&2
+    exit 2
+fi
+if [[ "$POSE_SOURCE_ID" != "99" && -z "$START_ENV_ID" ]]; then
+    echo "Warning: POSE_SOURCE_ID=$POSE_SOURCE_ID (NDT 有効) で --start-env-id 未指定です。" \
+        "initial_pose 時刻から積分するため、NDT が効いている区間を含み補正量が過小になります" >&2
+fi
+if [[ "$POSE_SOURCE_ID" == "99" && -n "$START_ENV_ID" ]]; then
+    echo "Warning: POSE_SOURCE_ID=99 では environment_adaptor が起動しないため --start-env-id は失敗します" >&2
+fi
 
 AUTOWARE_WS="$(cd "$AUTOWARE_WS" && pwd)"
 
@@ -486,7 +517,7 @@ trap cleanup_on_exit EXIT INT TERM HUP
 
 write_state_header() {
     cat >"$STATE_FILE" <<EOF
-# META map=$MAP_PATH bag=$SOURCE_ROSBAG mean_ndt_pose=$MEAN_NDT_POSE_YAML initial_pose=$INITIAL_POSE_YAML playback_t=$PLAYBACK_START_UNIX playback_T=$PLAYBACK_END_UNIX playback_target=$PLAYBACK_TARGET_UNIX pose_topic=$POSE_TOPIC vel_param=$VEL_PARAM_YAML vel_param_install=$VEL_PARAM_INSTALL_YAML imu_param=$IMU_PARAM_YAML imu_param_install=$IMU_PARAM_INSTALL_YAML max_iter=$MAX_ITERATIONS lat_th=$LAT_THRESHOLD lon_th=$LON_THRESHOLD correction_mode=$CORRECTION_MODE rate=$PLAYBACK_RATE force_sample=$FORCE_SAMPLE_VEHICLE
+# META map=$MAP_PATH bag=$SOURCE_ROSBAG mean_ndt_pose=$MEAN_NDT_POSE_YAML initial_pose=$INITIAL_POSE_YAML playback_t=$PLAYBACK_START_UNIX playback_T=$PLAYBACK_END_UNIX playback_target=$PLAYBACK_TARGET_UNIX pose_topic=$POSE_TOPIC vel_param=$VEL_PARAM_YAML vel_param_install=$VEL_PARAM_INSTALL_YAML imu_param=$IMU_PARAM_YAML imu_param_install=$IMU_PARAM_INSTALL_YAML max_iter=$MAX_ITERATIONS lat_th=$LAT_THRESHOLD lon_th=$LON_THRESHOLD correction_mode=$CORRECTION_MODE rate=$PLAYBACK_RATE force_sample=$FORCE_SAMPLE_VEHICLE pose_source_id=$POSE_SOURCE_ID start_env_id=${START_ENV_ID:-none}
 iter	record_bag	calib_yaml	lat_m	lon_m	yaw_deg	mode	sf	bias_z	converged
 EOF
 }
@@ -580,7 +611,7 @@ invoke_launch() {
         "$LAUNCH_SCRIPT"
         "$MAP_PATH"
         "$SOURCE_ROSBAG"
-        99
+        "$POSE_SOURCE_ID"
         false
         calibration
         --rate "$PLAYBACK_RATE"
@@ -683,6 +714,9 @@ for ((iter = COMPLETED_ITERS + 1; iter <= MAX_ITERATIONS; iter++)); do
         --yaw-bias-method start_bearing_geometry
         --pose-topic "$POSE_TOPIC"
     )
+    if [[ -n "$START_ENV_ID" ]]; then
+        calib_args+=(--start-env-id "$START_ENV_ID")
+    fi
     "${calib_args[@]}" || exit 3
 
     PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 - \

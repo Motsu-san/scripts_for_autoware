@@ -690,6 +690,103 @@ def resolve_start_unix_sec(
     raise ValueError("開始時刻を決定できません(--start-unix-sec または initial_pose の stamp を指定してください)")
 
 
+def scan_environment_id_series(
+    bag_dir: str,
+    topic: str,
+    t_start: float,
+    t_end: float,
+) -> List[Tuple[float, int]]:
+    """[t_start, t_end] 内の environment_adaptor/debug/environment_id 系列 (stamp_sec, id)。"""
+    storage_options = StorageOptions(uri=bag_dir, storage_id="sqlite3")
+    converter_options = ConverterOptions(
+        input_serialization_format="cdr",
+        output_serialization_format="cdr",
+    )
+    reader = SequentialReader()
+    reader.open(storage_options, converter_options)
+    topic_types = reader.get_all_topics_and_types()
+    type_map = {topic_types[i].name: topic_types[i].type for i in range(len(topic_types))}
+    if topic not in type_map:
+        raise RuntimeError(
+            f"bag に environment_id トピックがありません: {topic}"
+            "(POSE_SOURCE_ID=0 かつ use_autoware_environment_adaptor=true で録画したか確認してください)"
+        )
+    msg_type = get_message(type_map[topic])
+    series: List[Tuple[float, int]] = []
+    while reader.has_next():
+        tname, data, ts_ns = reader.read_next()
+        if tname != topic:
+            continue
+        msg = deserialize_message(data, msg_type)
+        stamp = getattr(msg, "stamp", None)
+        t = stamp_to_sec(stamp) if stamp is not None else 0.0
+        if t <= 1.0:
+            t = float(ts_ns) * 1e-9
+        if t < t_start or t > t_end:
+            continue
+        series.append((t, int(msg.data)))
+    series.sort(key=lambda x: x[0])
+    return series
+
+
+# t_ref 直前のこの時間内で env_id が外れた場合は警告のみ(それより前ならエラー)
+ENV_EXIT_TOLERANCE_SEC = 1.0
+
+
+def resolve_start_from_environment_entry(
+    env_series: List[Tuple[float, int]],
+    *,
+    env_id: int,
+    search_from: float,
+    t_ref: float,
+) -> Tuple[float, Dict[str, Any], List[str]]:
+    """search_from 以降で最初に env_id になった時刻を返し、t_ref までの継続性を検査する。
+
+    POSE_SOURCE_ID=0 + environment_adaptor で、NDT を実質 OFF にした区間だけを
+    デッドレコニング区間として評価するための始点決定。
+    """
+    t_entry: Optional[float] = None
+    for t, eid in env_series:
+        if t >= search_from and eid == env_id:
+            t_entry = t
+            break
+    if t_entry is None:
+        raise ValueError(
+            f"environment_id={env_id} への進入が [{search_from:.3f}, {t_ref:.3f}] に見つかりません"
+        )
+    if t_entry >= t_ref:
+        raise ValueError(
+            f"environment_id={env_id} への進入時刻 {t_entry:.3f} が終点 {t_ref:.3f} 以降です"
+        )
+
+    warnings: List[str] = []
+    in_window = [(t, eid) for t, eid in env_series if t_entry <= t <= t_ref]
+    outside = [(t, eid) for t, eid in in_window if eid != env_id]
+    if outside:
+        t_first_out = outside[0][0]
+        if t_first_out < t_ref - ENV_EXIT_TOLERANCE_SEC:
+            raise ValueError(
+                f"区間途中で environment_id が {env_id} 以外になっています"
+                f"(t={t_first_out:.3f}, id={outside[0][1]})。NDT が効いた区間を含むため評価できません"
+            )
+        warnings.append(
+            f"終点直前 (t={t_first_out:.3f}, t_ref-{t_ref - t_first_out:.2f}s) で environment_id が "
+            f"{outside[0][1]} になっています。NDT 復帰で EKF が引き戻され誤差が過小評価される可能性があります"
+        )
+    last_before_ref = [eid for t, eid in env_series if t <= t_ref]
+    id_at_ref = last_before_ref[-1] if last_before_ref else None
+    if id_at_ref != env_id:
+        warnings.append(f"t_ref 時点の environment_id が {id_at_ref} です(期待値 {env_id})")
+    meta = {
+        "env_id": int(env_id),
+        "entry_unix_sec": float(t_entry),
+        "id_at_ref": id_at_ref,
+        "samples_in_window": len(in_window),
+        "samples_outside_env": len(outside),
+    }
+    return float(t_entry), meta, warnings
+
+
 def default_yaml_out_path(mean_ndt_pose_yaml: Path, odom_bag: Path) -> Path:
     bag_stem = Path(odom_bag).stem
     return mean_ndt_pose_yaml.with_name(f"{bag_stem}_odom_calibration.yaml")
@@ -1224,6 +1321,20 @@ def main() -> int:
         help="積分開始 UNIX 時刻(省略時は initial_pose YAML または bag 先頭 pose)",
     )
     ap.add_argument(
+        "--start-env-id",
+        type=int,
+        default=None,
+        help=(
+            "POSE_SOURCE_ID=0 + environment_adaptor 用。initial_pose 時刻以降で environment_id が"
+            " この値になった最初の時刻を積分始点にする(--start-unix-sec 指定時は無視)"
+        ),
+    )
+    ap.add_argument(
+        "--environment-id-topic",
+        default="/localization/environment_adaptor/debug/environment_id",
+        help="--start-env-id で読む environment_id トピック",
+    )
+    ap.add_argument(
         "--target-unix-sec",
         type=float,
         default=None,
@@ -1397,6 +1508,30 @@ def main() -> int:
         yaml_start=yaml_start,
         pose_series=pose_series,
     )
+    env_meta: Optional[Dict[str, Any]] = None
+    env_warnings: List[str] = []
+    if args.start_env_id is not None and args.start_unix_sec is None:
+        try:
+            env_series = scan_environment_id_series(
+                bag_dir, args.environment_id_topic, 0.0, float(t_ref) + 5.0
+            )
+            t_start, env_meta, env_warnings = resolve_start_from_environment_entry(
+                env_series,
+                env_id=args.start_env_id,
+                search_from=t_start,
+                t_ref=float(t_ref),
+            )
+        except (RuntimeError, ValueError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 3
+        start_source = f"environment_id_entry(id={args.start_env_id})"
+        print(
+            f"Info: 積分始点を environment_id={args.start_env_id} 進入時刻にしました: {t_start:.3f}"
+            f" (区間 {float(t_ref) - t_start:.2f}s)",
+            file=sys.stderr,
+        )
+        for w in env_warnings:
+            print(f"Warning: {w}", file=sys.stderr)
     if t_start >= float(t_ref):
         print(
             f"Error: 開始時刻 {t_start} が終了時刻 {t_ref} 以上です",
@@ -1480,6 +1615,11 @@ def main() -> int:
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 3
+
+    if env_meta is not None:
+        result["time_window"]["start_source"] = start_source
+        result["environment_window"] = env_meta
+        result.setdefault("warnings", []).extend(env_warnings)
 
     try:
         result = finalize_calibration_result(
